@@ -18,8 +18,8 @@ class ScreenCaptureResult:
     captured_at: str = ""
 
 
-def capture_primary_screen(max_width: int = 1280) -> ScreenCaptureResult:
-    """Capture the primary monitor and return a resized base64-encoded PNG."""
+def capture_primary_screen(max_width: int = 960) -> ScreenCaptureResult:
+    """Capture the primary monitor and return a resized base64-encoded JPEG."""
     try:
         import mss  # type: ignore[import-untyped]
         from PIL import Image  # type: ignore[import-untyped]
@@ -35,7 +35,7 @@ def capture_primary_screen(max_width: int = 1280) -> ScreenCaptureResult:
             img = img.resize(new_size, Image.Resampling.LANCZOS)
 
         buf = io.BytesIO()
-        img.save(buf, format="PNG", optimize=True)
+        img.save(buf, format="JPEG", quality=82, optimize=True)
         b64 = base64.b64encode(buf.getvalue()).decode("ascii")
         now = datetime.now(timezone.utc).isoformat()
         return ScreenCaptureResult(

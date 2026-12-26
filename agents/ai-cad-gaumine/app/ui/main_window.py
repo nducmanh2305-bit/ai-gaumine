@@ -120,7 +120,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     def open_ai_settings() -> None:
         win = ctk.CTkToplevel(root)
         win.title("Cài đặt AI (Lưu cục bộ trên máy)")
-        win.geometry("430x330")
+        win.geometry("430x380")
         win.attributes("-topmost", True)
 
         preset_frame = ctk.CTkFrame(win)
@@ -167,6 +167,48 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         model_entry.insert(0, config.llm_model)
         model_entry.pack(fill="x", padx=14, pady=2)
 
+        status_lbl = ctk.CTkLabel(win, text="", anchor="w", wraplength=390)
+        status_lbl.pack(fill="x", padx=14, pady=(4, 2))
+
+        def on_test() -> None:
+            import httpx
+
+            url = url_entry.get().strip().rstrip("/")
+            key = key_entry.get().strip()
+            model = model_entry.get().strip()
+            status_lbl.configure(text="Đang kiểm tra...")
+            win.update_idletasks()
+            try:
+                if "localhost" in url or "127.0.0.1" in url:
+                    base = url.replace("/v1", "")
+                    r = httpx.get(f"{base}/api/tags", timeout=5.0)
+                    r.raise_for_status()
+                    models = [m.get("name", "") for m in r.json().get("models", [])]
+                    if models:
+                        status_lbl.configure(
+                            text=f"Ollama OK! Model có sẵn: {', '.join(models[:5])}"
+                        )
+                    else:
+                        status_lbl.configure(
+                            text="Ollama đang chạy nhưng chưa tải model nào (chạy: ollama pull qwen2.5vl:3b)."
+                        )
+                else:
+                    clean_base = url.replace("/openai", "").rstrip("/")
+                    r = httpx.post(
+                        f"{clean_base}/models/{model}:generateContent",
+                        headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                        json={"contents": [{"parts": [{"text": "Reply OK"}]}]},
+                        timeout=15.0,
+                    )
+                    if r.status_code < 400:
+                        status_lbl.configure(text="Gemini OK! Kết nối thành công.")
+                    else:
+                        status_lbl.configure(
+                            text=f"Lỗi Gemini HTTP {r.status_code}: {r.text[:140]}"
+                        )
+            except Exception as exc:  # noqa: BLE001
+                status_lbl.configure(text=f"Không kết nối được: {exc}")
+
         def on_save() -> None:
             config.llm_api_key = key_entry.get().strip()
             config.llm_base_url = url_entry.get().strip()
@@ -177,8 +219,13 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
             append_log(f"Đã lưu cấu hình AI cục bộ tại: {path}")
             win.destroy()
 
-        ctk.CTkButton(win, text="Lưu cấu hình AI", command=on_save).pack(
-            fill="x", padx=14, pady=14
+        btn_row = ctk.CTkFrame(win, fg_color="transparent")
+        btn_row.pack(fill="x", padx=14, pady=10)
+        ctk.CTkButton(btn_row, text="Kiểm tra AI", command=on_test, width=150).pack(
+            side="left"
+        )
+        ctk.CTkButton(btn_row, text="Lưu cấu hình AI", command=on_save, width=220).pack(
+            side="right"
         )
 
     ctk.CTkButton(
@@ -214,25 +261,40 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         text = prompt_box.get("1.0", "end").strip()
         if not text:
             return
-        append_log(f"> Yêu cầu: {text}")
-        plan = executor.plan(text, screenshot_b64=latest_screenshot_b64["data"])
-        append_log(f"[Agent hiểu]: {plan.reasoning}")
-        if not plan.actions:
-            return
+        run_btn.configure(state="disabled", text="Đang phân tích...")
+        append_log(f"> Yêu cầu: {text}\n(Đang gửi tới AI phân tích, vui lòng chờ...)")
+        screenshot = latest_screenshot_b64["data"]
 
-        needs_confirm = any(a.requires_confirmation for a in plan.actions)
-        if needs_confirm:
-            summary = "\n".join(f"- {a.tool}({a.args})" for a in plan.actions)
-            if not messagebox.askyesno(
-                "Xác nhận thao tác CAD",
-                f"Agent chuẩn bị chạy các lệnh sau:\n{summary}\n\nBạn có đồng ý không?",
-            ):
-                append_log("Đã hủy thực thi theo yêu cầu người dùng.")
-                return
+        def worker() -> None:
+            plan = executor.plan(text, screenshot_b64=screenshot)
 
-        for res in executor.execute_plan(plan.actions):
-            append_log(res.message)
-        refresh_state()
+            def finish() -> None:
+                run_btn.configure(
+                    state="normal", text="Phân tích & Thực thi trên AutoCAD"
+                )
+                append_log(f"[Agent hiểu]: {plan.reasoning}")
+                if not plan.actions:
+                    return
+
+                needs_confirm = any(a.requires_confirmation for a in plan.actions)
+                if needs_confirm:
+                    summary = "\n".join(
+                        f"- {a.tool}({a.args})" for a in plan.actions
+                    )
+                    if not messagebox.askyesno(
+                        "Xác nhận thao tác CAD",
+                        f"Agent chuẩn bị chạy các lệnh sau:\n{summary}\n\nBạn có đồng ý không?",
+                    ):
+                        append_log("Đã hủy thực thi theo yêu cầu người dùng.")
+                        return
+
+                for res in executor.execute_plan(plan.actions):
+                    append_log(res.message)
+                refresh_state()
+
+            root.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     run_btn = ctk.CTkButton(
         root, text="Phân tích & Thực thi trên AutoCAD", command=on_run_prompt, height=38
