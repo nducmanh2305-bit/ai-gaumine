@@ -39,18 +39,31 @@ class LLMClient:
     def __init__(self, config: AppConfig) -> None:
         self._config = config
 
+    @staticmethod
+    def _is_local_endpoint(base_url: str) -> bool:
+        lower = base_url.lower()
+        return "localhost" in lower or "127.0.0.1" in lower
+
+    @staticmethod
+    def _extract_json(raw: str) -> dict[str, Any]:
+        cleaned = raw.strip()
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+            cleaned = re.sub(r"\s*```$", "", cleaned)
+        return dict(json.loads(cleaned))
+
     def plan(
         self,
         user_prompt: str,
         drawing_state: DrawingState,
         screenshot_b64: str | None = None,
     ) -> PlannerOutput:
-        if not self._config.llm_api_key.strip():
+        base_url = self._config.llm_base_url.rstrip("/")
+        is_local = self._is_local_endpoint(base_url)
+        if not is_local and not self._config.llm_api_key.strip():
             return self._offline_fallback(user_prompt)
 
         try:
-            import httpx  # type: ignore[import-untyped]
-
             state_summary = {
                 "connected": drawing_state.connected,
                 "drawing_name": drawing_state.drawing_name,
@@ -60,7 +73,6 @@ class LLMClient:
                 "modelspace_count": drawing_state.modelspace_count,
                 "selection_count": drawing_state.selection_count,
             }
-            base_url = self._config.llm_base_url.rstrip("/")
             if "generativelanguage.googleapis.com" in base_url:
                 content = self._call_gemini_native(
                     base_url=base_url,
@@ -74,13 +86,13 @@ class LLMClient:
                 content = self._call_openai_compatible(
                     base_url=base_url,
                     model=self._config.llm_model,
-                    api_key=self._config.llm_api_key,
+                    api_key=self._config.llm_api_key or "local-ai",
                     state_summary=state_summary,
                     user_prompt=user_prompt,
                     screenshot_b64=screenshot_b64,
                 )
 
-            parsed = json.loads(content)
+            parsed = self._extract_json(content)
             return PlannerOutput(
                 reasoning=str(parsed.get("reasoning", "")),
                 actions=list(parsed.get("actions", [])),

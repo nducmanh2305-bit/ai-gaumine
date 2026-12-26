@@ -11,7 +11,14 @@ from tkinter import messagebox
 
 from app.agent_core import AgentExecutor, PlannedAction
 from app.cad_bridge.base import CadAdapter
-from app.config import AppConfig, save_local_settings
+from app.config import (
+    DEFAULT_GEMINI_BASE_URL,
+    DEFAULT_GEMINI_MODEL,
+    DEFAULT_OLLAMA_BASE_URL,
+    DEFAULT_OLLAMA_MODEL,
+    AppConfig,
+    save_local_settings,
+)
 from app.screen_context import capture_primary_screen
 from app.updater import update_from_github
 
@@ -113,12 +120,35 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     def open_ai_settings() -> None:
         win = ctk.CTkToplevel(root)
         win.title("Cài đặt AI (Lưu cục bộ trên máy)")
-        win.geometry("420x270")
+        win.geometry("430x330")
         win.attributes("-topmost", True)
 
-        ctk.CTkLabel(win, text="API Key (Gemini / OpenAI):", anchor="w").pack(
-            fill="x", padx=14, pady=(12, 2)
-        )
+        preset_frame = ctk.CTkFrame(win)
+        preset_frame.pack(fill="x", padx=14, pady=(12, 6))
+
+        def apply_local_preset() -> None:
+            key_entry.delete(0, "end")
+            url_entry.delete(0, "end")
+            url_entry.insert(0, DEFAULT_OLLAMA_BASE_URL)
+            model_entry.delete(0, "end")
+            model_entry.insert(0, DEFAULT_OLLAMA_MODEL)
+
+        def apply_gemini_preset() -> None:
+            url_entry.delete(0, "end")
+            url_entry.insert(0, DEFAULT_GEMINI_BASE_URL)
+            model_entry.delete(0, "end")
+            model_entry.insert(0, DEFAULT_GEMINI_MODEL)
+
+        ctk.CTkButton(
+            preset_frame, text="Local AI (Ollama)", command=apply_local_preset, width=180
+        ).pack(side="left", padx=4, pady=6)
+        ctk.CTkButton(
+            preset_frame, text="Gemini (Cloud)", command=apply_gemini_preset, width=180
+        ).pack(side="right", padx=4, pady=6)
+
+        ctk.CTkLabel(
+            win, text="API Key (để trống nếu dùng Local AI):", anchor="w"
+        ).pack(fill="x", padx=14, pady=(6, 2))
         key_entry = ctk.CTkEntry(win, show="*")
         key_entry.insert(0, config.llm_api_key)
         key_entry.pack(fill="x", padx=14, pady=2)

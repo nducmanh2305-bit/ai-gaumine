@@ -55,6 +55,17 @@ class TestAgentExecutor(unittest.TestCase):
         res = self.executor.execute_action(action)
         self.assertTrue(res.ok)
 
+    def test_local_ai_helpers(self) -> None:
+        from app.agent_core.llm_client import LLMClient
+
+        self.assertTrue(LLMClient._is_local_endpoint("http://localhost:11434/v1"))
+        self.assertTrue(LLMClient._is_local_endpoint("http://127.0.0.1:1234/v1"))
+        self.assertFalse(
+            LLMClient._is_local_endpoint("https://generativelanguage.googleapis.com/v1beta")
+        )
+        parsed = LLMClient._extract_json('```json\n{"reasoning": "ok", "actions": []}\n```')
+        self.assertEqual(parsed["reasoning"], "ok")
+
 
 if __name__ == "__main__":
     unittest.main()

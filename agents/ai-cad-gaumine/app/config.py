@@ -12,6 +12,8 @@ SETTINGS_FILE = Path.home() / ".ai_cad_gaumine.json"
 
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434/v1"
+DEFAULT_OLLAMA_MODEL = "qwen2.5vl:7b"
 
 
 def find_ai_gaumine_drive_dir() -> Path | None:
