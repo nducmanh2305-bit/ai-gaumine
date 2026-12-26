@@ -216,18 +216,57 @@ class Win32ComCadAdapter(CadAdapter):
             ent.Layer = layer
         return ActionResult(ok=True, message=f"Đã ghi DimAligned {p1} -> {p2}.")
 
+    @staticmethod
+    def _select_by_dxf_type(doc: Any, dxf_type: str) -> list[Any]:
+        import pythoncom  # type: ignore[import-untyped]
+        import win32com.client  # type: ignore[import-untyped]
+
+        ss_name = "GAUMINE_TEMP_SS"
+        try:
+            doc.SelectionSets.Item(ss_name).Delete()
+        except Exception:  # noqa: BLE001
+            pass
+
+        ss = doc.SelectionSets.Add(ss_name)
+        try:
+            filter_type = win32com.client.VARIANT(
+                pythoncom.VT_ARRAY | pythoncom.VT_I2, [0]
+            )
+            filter_data = win32com.client.VARIANT(
+                pythoncom.VT_ARRAY | pythoncom.VT_VARIANT, [dxf_type]
+            )
+            # 5 = acSelectionSetAll (runs natively in AutoCAD C++ engine)
+            ss.Select(5, None, None, filter_type, filter_data)
+            return list(ss)
+        finally:
+            try:
+                ss.Delete()
+            except Exception:  # noqa: BLE001
+                pass
+
     def count_blocks(self, block_name_filter: str | None = None) -> list[BlockCount]:
         if not self.is_connected():
             return []
         doc = self._doc()
         counts: dict[str, int] = {}
         needle = block_name_filter.lower() if block_name_filter else None
-        for ent in doc.ModelSpace:
-            if getattr(ent, "ObjectName", "") == "AcDbBlockReference":
+        try:
+            entities = self._select_by_dxf_type(doc, "INSERT")
+        except Exception:  # noqa: BLE001
+            entities = [
+                ent
+                for ent in doc.ModelSpace
+                if getattr(ent, "ObjectName", "") == "AcDbBlockReference"
+            ]
+
+        for ent in entities:
+            try:
                 name = str(getattr(ent, "EffectiveName", ent.Name))
-                if needle and needle not in name.lower():
-                    continue
-                counts[name] = counts.get(name, 0) + 1
+            except Exception:  # noqa: BLE001
+                continue
+            if needle and needle not in name.lower():
+                continue
+            counts[name] = counts.get(name, 0) + 1
         return [BlockCount(name=k, count=v) for k, v in sorted(counts.items())]
 
     def sum_lengths_by_layer(
@@ -238,14 +277,24 @@ class Win32ComCadAdapter(CadAdapter):
         doc = self._doc()
         grouped: dict[str, tuple[int, float]] = {}
         needle = layer_filter.lower() if layer_filter else None
-        for ent in doc.ModelSpace:
-            obj_name = getattr(ent, "ObjectName", "")
-            if obj_name not in ("AcDbLine", "AcDbPolyline", "AcDb2dPolyline"):
+        try:
+            entities = self._select_by_dxf_type(doc, "LINE,LWPOLYLINE,POLYLINE")
+        except Exception:  # noqa: BLE001
+            entities = [
+                ent
+                for ent in doc.ModelSpace
+                if getattr(ent, "ObjectName", "")
+                in ("AcDbLine", "AcDbPolyline", "AcDb2dPolyline")
+            ]
+
+        for ent in entities:
+            try:
+                layer = str(ent.Layer)
+                if needle and needle not in layer.lower():
+                    continue
+                length = float(getattr(ent, "Length", 0.0))
+            except Exception:  # noqa: BLE001
                 continue
-            layer = str(ent.Layer)
-            if needle and needle not in layer.lower():
-                continue
-            length = float(getattr(ent, "Length", 0.0))
             cnt, total = grouped.get(layer, (0, 0.0))
             grouped[layer] = (cnt + 1, total + length)
         return [
