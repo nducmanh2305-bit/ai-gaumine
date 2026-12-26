@@ -19,44 +19,53 @@ HVAC_LAYERS: tuple[tuple[str, int], ...] = (
 
 
 @dataclass(frozen=True)
-class AcSpecPreset:
+class AcModelSpec:
+    model_name: str
     btu: int
-    indoor_size: tuple[float, float]
-    outdoor_size: tuple[float, float]
+    indoor_size: tuple[float, float]   # (Rộng, Sâu) mm trên mặt bằng
+    outdoor_size: tuple[float, float]  # (Rộng, Sâu) mm trên mặt bằng
     copper_pipe: str
     drain_pipe: str
 
 
-AC_PRESETS: dict[int, AcSpecPreset] = {
-    9000: AcSpecPreset(
-        btu=9000,
-        indoor_size=(800.0, 210.0),
-        outdoor_size=(780.0, 300.0),
-        copper_pipe="Ø6.35/Ø9.52",
-        drain_pipe="PVC D21",
-    ),
-    12000: AcSpecPreset(
-        btu=12000,
-        indoor_size=(900.0, 220.0),
-        outdoor_size=(800.0, 320.0),
-        copper_pipe="Ø6.35/Ø12.7",
-        drain_pipe="PVC D21",
-    ),
-    18000: AcSpecPreset(
-        btu=18000,
-        indoor_size=(1050.0, 240.0),
-        outdoor_size=(850.0, 340.0),
-        copper_pipe="Ø6.35/Ø12.7",
-        drain_pipe="PVC D21",
-    ),
-    24000: AcSpecPreset(
-        btu=24000,
-        indoor_size=(1150.0, 250.0),
-        outdoor_size=(900.0, 360.0),
-        copper_pipe="Ø9.52/Ø15.88",
-        drain_pipe="PVC D27",
-    ),
+AC_CATALOG: tuple[AcModelSpec, ...] = (
+    # 9.000 BTU (1.0 HP)
+    AcModelSpec("DAIKIN_FTKB25YVMV", 9000, (770.0, 225.0), (675.0, 284.0), "Ø6.35/Ø9.52", "PVC D21"),
+    AcModelSpec("PANASONIC_CS-PU9AKH-8", 9000, (779.0, 209.0), (650.0, 230.0), "Ø6.35/Ø9.52", "PVC D21"),
+    AcModelSpec("LG_V10API1", 9000, (837.0, 189.0), (717.0, 230.0), "Ø6.35/Ø9.52", "PVC D21"),
+    AcModelSpec("CASPER_GC-09IS35", 9000, (790.0, 200.0), (710.0, 240.0), "Ø6.35/Ø9.52", "PVC D21"),
+    # 12.000 BTU (1.5 HP)
+    AcModelSpec("DAIKIN_FTKB35YVMV", 12000, (770.0, 225.0), (675.0, 284.0), "Ø6.35/Ø12.7", "PVC D21"),
+    AcModelSpec("PANASONIC_CS-PU12AKH-8", 12000, (870.0, 229.0), (650.0, 230.0), "Ø6.35/Ø12.7", "PVC D21"),
+    AcModelSpec("LG_V13API1", 12000, (837.0, 189.0), (717.0, 230.0), "Ø6.35/Ø12.7", "PVC D21"),
+    AcModelSpec("CASPER_GC-12IS35", 12000, (860.0, 205.0), (780.0, 250.0), "Ø6.35/Ø12.7", "PVC D21"),
+    # 18.000 BTU (2.0 HP)
+    AcModelSpec("DAIKIN_FTKB50YVMV", 18000, (990.0, 275.0), (845.0, 300.0), "Ø6.35/Ø12.7", "PVC D21"),
+    AcModelSpec("PANASONIC_CS-PU18AKH-8", 18000, (1040.0, 244.0), (824.0, 299.0), "Ø6.35/Ø12.7", "PVC D21"),
+    AcModelSpec("LG_V18API1", 18000, (998.0, 210.0), (770.0, 288.0), "Ø6.35/Ø12.7", "PVC D21"),
+    # 24.000 BTU (2.5 HP)
+    AcModelSpec("DAIKIN_FTKB60YVMV", 24000, (1090.0, 275.0), (845.0, 300.0), "Ø9.52/Ø15.88", "PVC D27"),
+    AcModelSpec("PANASONIC_CS-PU24AKH-8", 24000, (1040.0, 244.0), (824.0, 299.0), "Ø9.52/Ø15.88", "PVC D27"),
+)
+
+AC_PRESETS: dict[int, AcModelSpec] = {
+    9000: AC_CATALOG[0],
+    12000: AC_CATALOG[4],
+    18000: AC_CATALOG[8],
+    24000: AC_CATALOG[11],
 }
+
+
+def get_models_for_btu(btu: int) -> list[AcModelSpec]:
+    return [m for m in AC_CATALOG if m.btu == btu] or [AC_PRESETS.get(btu, AC_PRESETS[12000])]
+
+
+def find_model_spec(model_name: str, btu: int = 12000) -> AcModelSpec:
+    target = model_name.strip().upper()
+    for m in AC_CATALOG:
+        if m.model_name.upper() == target:
+            return m
+    return AC_PRESETS.get(btu, AC_PRESETS[12000])
 
 
 @dataclass
@@ -64,6 +73,8 @@ class AcUnitSpec:
     unit_code: str
     model_name: str
     btu: int = 12000
+    indoor_size: tuple[float, float] | None = None
+    outdoor_size: tuple[float, float] | None = None
 
 
 @dataclass
@@ -116,12 +127,14 @@ def draw_split_ac_1_to_1(
     if not cad.is_connected():
         return AcDrawResult(ok=False, message="Chưa kết nối AutoCAD.")
 
-    preset = AC_PRESETS.get(spec.btu, AC_PRESETS[12000])
+    preset = find_model_spec(spec.model_name, spec.btu)
+    indoor_size = spec.indoor_size or preset.indoor_size
+    outdoor_size = spec.outdoor_size or preset.outdoor_size
     unit_code = _sanitize_code(spec.unit_code)
     model_code = _sanitize_code(spec.model_name)
 
-    indoor_block = f"DL_{model_code}_{preset.btu}BTU_{unit_code}"
-    outdoor_block = f"DN_{model_code}_{preset.btu}BTU_{unit_code}"
+    indoor_block = f"DL_{model_code}_{spec.btu}BTU_{unit_code}"
+    outdoor_block = f"DN_{model_code}_{spec.btu}BTU_{unit_code}"
 
     ensure_hvac_layers(cad)
 
@@ -129,15 +142,15 @@ def draw_split_ac_1_to_1(
     cad.insert_named_box_block(
         indoor_block,
         indoor_pos,
-        width=preset.indoor_size[0],
-        height=preset.indoor_size[1],
+        width=indoor_size[0],
+        height=indoor_size[1],
         layer="ME-AC-INDOOR",
     )
     cad.insert_named_box_block(
         outdoor_block,
         outdoor_pos,
-        width=preset.outdoor_size[0],
-        height=preset.outdoor_size[1],
+        width=outdoor_size[0],
+        height=outdoor_size[1],
         layer="ME-AC-OUTDOOR",
     )
 
@@ -153,14 +166,14 @@ def draw_split_ac_1_to_1(
 
     # 4. Add construction tags & specifications
     cad.add_text(
-        f"{unit_code} | DL {model_code} ({preset.btu} BTU)",
-        (indoor_pos[0], indoor_pos[1] + preset.indoor_size[1] / 2.0 + 140.0),
+        f"{unit_code} | DL {model_code} ({spec.btu} BTU)",
+        (indoor_pos[0], indoor_pos[1] + indoor_size[1] / 2.0 + 140.0),
         height=130.0,
         layer="ME-AC-TEXT",
     )
     cad.add_text(
-        f"{unit_code} | DN {model_code} ({preset.btu} BTU)",
-        (outdoor_pos[0], outdoor_pos[1] + preset.outdoor_size[1] / 2.0 + 140.0),
+        f"{unit_code} | DN {model_code} ({spec.btu} BTU)",
+        (outdoor_pos[0], outdoor_pos[1] + outdoor_size[1] / 2.0 + 140.0),
         height=130.0,
         layer="ME-AC-TEXT",
     )
@@ -198,9 +211,9 @@ def draw_split_ac_1_to_1(
     return AcDrawResult(
         ok=True,
         message=(
-            f"Đã vẽ xong cụm điều hòa 1-1 '{unit_code}' ({model_code} - {preset.btu} BTU):\n"
-            f"- Block dàn lạnh: {indoor_block}\n"
-            f"- Block dàn nóng: {outdoor_block}\n"
+            f"Đã vẽ xong cụm điều hòa 1-1 '{unit_code}' ({model_code} - {spec.btu} BTU):\n"
+            f"- Block dàn lạnh ({indoor_size[0]:.0f}x{indoor_size[1]:.0f}): {indoor_block}\n"
+            f"- Block dàn nóng ({outdoor_size[0]:.0f}x{outdoor_size[1]:.0f}): {outdoor_block}\n"
             f"- Ống đồng {preset.copper_pipe}: {gas_m} m\n"
             f"- Ống thoát ngưng {preset.drain_pipe}: {drain_m} m"
         ),

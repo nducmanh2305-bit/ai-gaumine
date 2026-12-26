@@ -40,6 +40,17 @@ class TestHvacLayout(unittest.TestCase):
         self.assertEqual(blocks["DL_DAIKIN_FTKB25_9000BTU_AC01"], 1)
         self.assertEqual(blocks["DN_DAIKIN_FTKB25_9000BTU_AC01"], 1)
 
+    def test_catalog_sync_and_custom_dimensions(self) -> None:
+        from app.hvac_designer import find_model_spec, get_models_for_btu
+
+        models_9k = get_models_for_btu(9000)
+        self.assertTrue(all(m.btu == 9000 for m in models_9k))
+        self.assertEqual(models_9k[0].model_name, "DAIKIN_FTKB25YVMV")
+
+        spec_18k = find_model_spec("DAIKIN_FTKB50YVMV", 18000)
+        self.assertEqual(spec_18k.indoor_size, (990.0, 275.0))
+        self.assertEqual(spec_18k.copper_pipe, "Ø6.35/Ø12.7")
+
 
 if __name__ == "__main__":
     unittest.main()

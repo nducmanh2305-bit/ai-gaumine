@@ -253,72 +253,126 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         )
 
     def open_hvac_dialog() -> None:
+        from app.hvac_designer import AC_CATALOG, find_model_spec, get_models_for_btu
+
         win = ctk.CTkToplevel(root)
         win.title("Điều Hòa Cục bộ 1-1")
-        win.geometry("390x345")
+        win.geometry("410x440")
         win.attributes("-topmost", True)
 
-        ctk.CTkLabel(win, text="Mã máy (chọn gợi ý hoặc tự gõ):", anchor="w").pack(
-            fill="x", padx=14, pady=(12, 2)
+        def parse_size(raw: str, fallback: tuple[float, float]) -> tuple[float, float]:
+            parts = raw.lower().replace("×", "x").split("x")
+            if len(parts) == 2:
+                try:
+                    w, h = float(parts[0].strip()), float(parts[1].strip())
+                    if w > 0 and h > 0:
+                        return (w, h)
+                except ValueError:
+                    pass
+            return fallback
+
+        def format_code_with_btu(base_code: str, btu: int) -> str:
+            prefix = base_code.split("-")[0] if "-" in base_code else base_code
+            suffix = f"{btu // 1000}K"
+            return f"{prefix}-{suffix}"
+
+        btu_var = tk.StringVar(value="12000")
+
+        lbl_btu = ctk.CTkLabel(win, text="1. Công suất (BTU):", anchor="w")
+        lbl_model = ctk.CTkLabel(
+            win, text="2. Tên / Mã hiệu máy (đồng bộ theo công suất):", anchor="w"
+        )
+        lbl_code = ctk.CTkLabel(win, text="3. Mã máy (đồng bộ công suất):", anchor="w")
+
+        model_entry = ctk.CTkComboBox(
+            win, values=[m.model_name for m in get_models_for_btu(12000)]
         )
         code_entry = ctk.CTkComboBox(
             win,
-            values=[
-                "AC01",
-                "AC02",
-                "AC03",
-                "AC04",
-                "AC05",
-                "AC-PK",
-                "AC-PN1",
-                "AC-PN2",
-            ],
+            values=["AC01-12K", "AC02-12K", "AC03-12K", "ACPK-12K", "ACPN1-12K"],
         )
-        code_entry.set("AC01")
-        code_entry.pack(fill="x", padx=14, pady=2)
 
-        ctk.CTkLabel(
-            win, text="Tên / Mã hiệu máy (chọn gợi ý hoặc tự gõ):", anchor="w"
-        ).pack(fill="x", padx=14, pady=(8, 2))
-        model_entry = ctk.CTkComboBox(
+        size_frame = ctk.CTkFrame(win, fg_color="transparent")
+        ctk.CTkLabel(size_frame, text="Dàn lạnh (RxS mm):", anchor="w").grid(
+            row=0, column=0, sticky="w", padx=(0, 8)
+        )
+        ctk.CTkLabel(size_frame, text="Dàn nóng (RxS mm):", anchor="w").grid(
+            row=0, column=1, sticky="w"
+        )
+        dl_size_entry = ctk.CTkEntry(size_frame, width=180)
+        dn_size_entry = ctk.CTkEntry(size_frame, width=180)
+        dl_size_entry.grid(row=1, column=0, padx=(0, 8), pady=2)
+        dn_size_entry.grid(row=1, column=1, pady=2)
+
+        def sync_from_btu(choice: str) -> None:
+            btu = int(choice)
+            models = get_models_for_btu(btu)
+            model_names = [m.model_name for m in models]
+            model_entry.configure(values=model_names)
+            first = models[0]
+            model_entry.set(first.model_name)
+
+            k = f"{btu // 1000}K"
+            code_values = [f"AC01-{k}", f"AC02-{k}", f"AC03-{k}", f"ACPK-{k}", f"ACPN1-{k}"]
+            code_entry.configure(values=code_values)
+            code_entry.set(format_code_with_btu(code_entry.get().strip() or "AC01", btu))
+
+            dl_size_entry.delete(0, "end")
+            dl_size_entry.insert(0, f"{first.indoor_size[0]:.0f}x{first.indoor_size[1]:.0f}")
+            dn_size_entry.delete(0, "end")
+            dn_size_entry.insert(0, f"{first.outdoor_size[0]:.0f}x{first.outdoor_size[1]:.0f}")
+
+        def sync_from_model(model_choice: str) -> None:
+            for spec in AC_CATALOG:
+                if spec.model_name == model_choice:
+                    btu_var.set(str(spec.btu))
+                    k = f"{spec.btu // 1000}K"
+                    code_entry.configure(
+                        values=[f"AC01-{k}", f"AC02-{k}", f"AC03-{k}", f"ACPK-{k}", f"ACPN1-{k}"]
+                    )
+                    code_entry.set(format_code_with_btu(code_entry.get().strip() or "AC01", spec.btu))
+                    dl_size_entry.delete(0, "end")
+                    dl_size_entry.insert(0, f"{spec.indoor_size[0]:.0f}x{spec.indoor_size[1]:.0f}")
+                    dn_size_entry.delete(0, "end")
+                    dn_size_entry.insert(0, f"{spec.outdoor_size[0]:.0f}x{spec.outdoor_size[1]:.0f}")
+                    break
+
+        btu_menu = ctk.CTkOptionMenu(
             win,
-            values=[
-                "DAIKIN_FTKB25",
-                "DAIKIN_FTKB35",
-                "DAIKIN_FTKB50",
-                "PANASONIC_XU9ZKH",
-                "PANASONIC_XU12ZKH",
-                "LG_V10API1",
-                "MITSUBISHI_MSY-JY25",
-                "CASPER_GC09IS35",
-            ],
+            values=["9000", "12000", "18000", "24000"],
+            variable=btu_var,
+            command=sync_from_btu,
         )
-        model_entry.set("DAIKIN_FTKB25")
-        model_entry.pack(fill="x", padx=14, pady=2)
+        model_entry.configure(command=sync_from_model)
 
-        ctk.CTkLabel(win, text="Công suất (BTU):", anchor="w").pack(
-            fill="x", padx=14, pady=(8, 2)
-        )
-        btu_var = tk.StringVar(value="12000")
-        ctk.CTkOptionMenu(
-            win, values=["9000", "12000", "18000", "24000"], variable=btu_var
-        ).pack(fill="x", padx=14, pady=2)
+        lbl_btu.pack(fill="x", padx=14, pady=(12, 2))
+        btu_menu.pack(fill="x", padx=14, pady=2)
+        lbl_model.pack(fill="x", padx=14, pady=(8, 2))
+        model_entry.pack(fill="x", padx=14, pady=2)
+        lbl_code.pack(fill="x", padx=14, pady=(8, 2))
+        code_entry.pack(fill="x", padx=14, pady=2)
+        size_frame.pack(fill="x", padx=14, pady=(8, 2))
+
+        sync_from_btu("12000")
 
         ctk.CTkLabel(
             win,
             text="Mẹo: Nhấn Esc trong AutoCAD trước, rồi bấm nút dưới và click 3 điểm: Dàn lạnh → Dàn nóng → Thoát ngưng.",
             anchor="w",
-            wraplength=360,
+            wraplength=380,
             text_color="#9ec5fe",
         ).pack(fill="x", padx=14, pady=(10, 2))
 
         def on_pick_and_draw() -> None:
-            unit_code = code_entry.get().strip() or "AC01"
-            model_name = model_entry.get().strip() or "DAIKIN_FTKB25"
             btu = int(btu_var.get())
+            model_name = model_entry.get().strip() or get_models_for_btu(btu)[0].model_name
+            unit_code = code_entry.get().strip() or f"AC01-{btu // 1000}K"
+            default_spec = find_model_spec(model_name, btu)
+            in_sz = parse_size(dl_size_entry.get(), default_spec.indoor_size)
+            out_sz = parse_size(dn_size_entry.get(), default_spec.outdoor_size)
             win.destroy()
             append_log(
-                f"Mời bạn sang AutoCAD click lần lượt 3 điểm cho {unit_code} "
+                f"Mời bạn sang AutoCAD click lần lượt 3 điểm cho {unit_code} ({model_name} - {btu} BTU) "
                 "(1. Dàn lạnh -> 2. Dàn nóng -> 3. Thoát nước ngưng)..."
             )
             root.iconify()
@@ -327,7 +381,13 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                 res = executor.execute_action(
                     PlannedAction(
                         tool="design_split_ac_1_to_1",
-                        args={"unit_code": unit_code, "model_name": model_name, "btu": btu},
+                        args={
+                            "unit_code": unit_code,
+                            "model_name": model_name,
+                            "btu": btu,
+                            "indoor_size": [in_sz[0], in_sz[1]],
+                            "outdoor_size": [out_sz[0], out_sz[1]],
+                        },
                     )
                 )
             finally:
@@ -338,7 +398,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
 
         ctk.CTkButton(
             win, text="Chọn 3 điểm trên AutoCAD & Vẽ", command=on_pick_and_draw, height=36
-        ).pack(fill="x", padx=14, pady=16)
+        ).pack(fill="x", padx=14, pady=12)
 
     ctk.CTkButton(
         quick_frame, text="Quét", command=on_capture_screen, width=65

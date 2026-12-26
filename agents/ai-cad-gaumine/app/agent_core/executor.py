@@ -178,10 +178,18 @@ class AgentExecutor:
                 return ActionResult(
                     ok=False, message="Chưa lấy được điểm Thoát nước ngưng" + retry_hint
                 )
+            indoor_sz = args.get("indoor_size")
+            outdoor_sz = args.get("outdoor_size")
             spec = AcUnitSpec(
                 unit_code=str(args.get("unit_code", "AC01")),
-                model_name=str(args.get("model_name", "DAIKIN_FTKB25")),
+                model_name=str(args.get("model_name", "DAIKIN_FTKB35YVMV")),
                 btu=int(args.get("btu", 12000)),
+                indoor_size=(float(indoor_sz[0]), float(indoor_sz[1]))
+                if indoor_sz
+                else None,
+                outdoor_size=(float(outdoor_sz[0]), float(outdoor_sz[1]))
+                if outdoor_sz
+                else None,
             )
             res = draw_split_ac_1_to_1(self._cad, spec, p_in, p_out, p_drain)
             return ActionResult(ok=res.ok, message=res.message)
