@@ -6,8 +6,10 @@ from .layout_engine import (
     AcModelSpec,
     AcUnitSpec,
     draw_split_ac_1_to_1,
+    export_hvac_takeoff,
     find_model_spec,
     get_models_for_btu,
+    rotation_from_direction,
 )
 
 __all__ = [
@@ -16,6 +18,8 @@ __all__ = [
     "AcModelSpec",
     "AcUnitSpec",
     "draw_split_ac_1_to_1",
+    "export_hvac_takeoff",
     "find_model_spec",
     "get_models_for_btu",
+    "rotation_from_direction",
 ]

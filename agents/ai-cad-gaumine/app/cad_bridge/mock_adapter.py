@@ -301,10 +301,21 @@ class MockCadAdapter(CadAdapter):
         self.command_history.append(command)
         return ActionResult(ok=True, message=f"Đã gửi lệnh CAD: {command.strip()}")
 
-    def pick_point(self, prompt: str) -> Point2D | None:
+    def pick_point(
+        self, prompt: str, base_point: Point2D | None = None
+    ) -> Point2D | None:
         if not self._connected:
             return None
+        if base_point is not None:
+            return (base_point[0], base_point[1] - 500.0)
         return (0.0, 0.0)
+
+    def pick_polyline_points(
+        self, prompt: str, start_point: Point2D
+    ) -> list[Point2D]:
+        if not self._connected:
+            return [start_point]
+        return [start_point, (start_point[0] + 1000.0, start_point[1])]
 
     def insert_named_box_block(
         self,

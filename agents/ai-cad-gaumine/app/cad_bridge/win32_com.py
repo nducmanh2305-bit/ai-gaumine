@@ -353,7 +353,9 @@ class Win32ComCadAdapter(CadAdapter):
         doc.SendCommand(cmd)
         return ActionResult(ok=True, message=f"Đã gửi lệnh: {command.strip()}")
 
-    def pick_point(self, prompt: str) -> Point2D | None:
+    def pick_point(
+        self, prompt: str, base_point: Point2D | None = None
+    ) -> Point2D | None:
         if not self.is_connected():
             return None
         doc = self._doc()
@@ -370,12 +372,31 @@ class Win32ComCadAdapter(CadAdapter):
 
         for attempt in range(2):
             try:
-                pt = doc.Utility.GetPoint(Prompt=f"\n{prompt}: ")
+                if base_point is not None:
+                    pt = doc.Utility.GetPoint(
+                        _to_variant_3d(base_point), f"\n{prompt}: "
+                    )
+                else:
+                    pt = doc.Utility.GetPoint(Prompt=f"\n{prompt}: ")
                 return (float(pt[0]), float(pt[1]))
             except Exception:  # noqa: BLE001
                 if attempt == 0:
-                    time.sleep(0.3)
+                    time.sleep(0.25)
         return None
+
+    def pick_polyline_points(
+        self, prompt: str, start_point: Point2D
+    ) -> list[Point2D]:
+        pts: list[Point2D] = [start_point]
+        while True:
+            nxt = self.pick_point(
+                f"{prompt} (Click diem tiep theo, Enter/Esc de xong)",
+                base_point=pts[-1],
+            )
+            if nxt is None:
+                break
+            pts.append(nxt)
+        return pts
 
     def insert_named_box_block(
         self,

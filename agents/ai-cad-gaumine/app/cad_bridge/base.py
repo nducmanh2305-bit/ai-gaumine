@@ -129,8 +129,16 @@ class CadAdapter(ABC):
         """Send a raw AutoCAD command string to the active document."""
 
     @abstractmethod
-    def pick_point(self, prompt: str) -> Point2D | None:
-        """Prompt user to pick a 2D point interactively in AutoCAD."""
+    def pick_point(
+        self, prompt: str, base_point: Point2D | None = None
+    ) -> Point2D | None:
+        """Prompt user to pick a 2D point interactively in AutoCAD (with optional rubber-band base)."""
+
+    @abstractmethod
+    def pick_polyline_points(
+        self, prompt: str, start_point: Point2D
+    ) -> list[Point2D]:
+        """Prompt user to pick multiple points from start_point until Enter/Right-click."""
 
     @abstractmethod
     def insert_named_box_block(

@@ -51,6 +51,35 @@ class TestHvacLayout(unittest.TestCase):
         self.assertEqual(spec_18k.indoor_size, (990.0, 275.0))
         self.assertEqual(spec_18k.copper_pipe, "Ø6.35/Ø12.7")
 
+    def test_direction_angle_custom_pipes_and_hvac_export(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from app.hvac_designer import export_hvac_takeoff, rotation_from_direction
+
+        self.assertEqual(rotation_from_direction((0.0, 0.0), (0.0, -500.0)), 0.0)
+        self.assertEqual(rotation_from_direction((0.0, 0.0), (500.0, 0.0)), 90.0)
+
+        cad = MockCadAdapter()
+        cad.connect()
+        spec = AcUnitSpec(unit_code="AC02-12K", model_name="DAIKIN_FTKB35YVMV", btu=12000)
+        res = draw_split_ac_1_to_1(
+            cad=cad,
+            spec=spec,
+            indoor_pos=(0.0, 0.0),
+            outdoor_pos=(3000.0, 0.0),
+            drain_pos=(0.0, -2000.0),
+            gas_path=[(0.0, 0.0), (0.0, 1000.0), (3000.0, 1000.0), (3000.0, 0.0)],
+            drain_path=[(0.0, 0.0), (0.0, -2000.0)],
+        )
+        self.assertEqual(res.gas_pipe_length_m, 5.0)
+        self.assertEqual(res.drain_pipe_length_m, 2.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_p, json_p = export_hvac_takeoff([(spec, res)], tmp)
+            self.assertTrue(Path(csv_p).exists())
+            self.assertTrue(Path(json_p).exists())
+            self.assertIn("AC02-12K", Path(csv_p).read_text(encoding="utf-8-sig"))
+
 
 if __name__ == "__main__":
     unittest.main()

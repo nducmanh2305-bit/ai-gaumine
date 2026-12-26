@@ -118,12 +118,23 @@ def ensure_hvac_layers(cad: CadAdapter) -> None:
         cad.ensure_layer(name, color_index=color, set_active=False)
 
 
+def rotation_from_direction(center: Point2D, dir_point: Point2D) -> float:
+    """Compute block rotation (degrees) so the -Y face points toward dir_point."""
+    dx = dir_point[0] - center[0]
+    dy = dir_point[1] - center[1]
+    if math.hypot(dx, dy) < 1e-6:
+        return 0.0
+    return round(math.degrees(math.atan2(dy, dx)) + 90.0, 2)
+
+
 def draw_split_ac_1_to_1(
     cad: CadAdapter,
     spec: AcUnitSpec,
     indoor_pos: Point2D,
     outdoor_pos: Point2D,
     drain_pos: Point2D,
+    gas_path: list[Point2D] | None = None,
+    drain_path: list[Point2D] | None = None,
 ) -> AcDrawResult:
     """Draw a complete construction-ready 1-to-1 split AC unit on AutoCAD."""
     if not cad.is_connected():
@@ -160,15 +171,23 @@ def draw_split_ac_1_to_1(
         layer="ME-AC-OUTDOOR",
     )
 
-    # 2. Route copper refrigerant pipe (Indoor -> Outdoor)
-    gas_pts = route_orthogonal(indoor_pos, outdoor_pos, horizontal_first=True)
+    # 2. Route copper refrigerant pipe (custom polyline or orthogonal fallback)
+    gas_pts = (
+        gas_path
+        if gas_path and len(gas_path) >= 2
+        else route_orthogonal(indoor_pos, outdoor_pos, horizontal_first=True)
+    )
     cad.add_polyline(gas_pts, closed=False, layer="ME-AC-PIPE-GAS")
     gas_m = round(polyline_length(gas_pts) / 1000.0, 2)
 
-    # 3. Route condensate drain pipe (Indoor -> Drain point) + end marker
-    drain_pts = route_orthogonal(indoor_pos, drain_pos, horizontal_first=False)
+    # 3. Route condensate drain pipe (custom polyline or orthogonal fallback) + end marker
+    drain_pts = (
+        drain_path
+        if drain_path and len(drain_path) >= 2
+        else route_orthogonal(indoor_pos, drain_pos, horizontal_first=False)
+    )
     cad.add_polyline(drain_pts, closed=False, layer="ME-AC-PIPE-DRAIN")
-    cad.add_circle(drain_pos, 60.0, layer="ME-AC-PIPE-DRAIN")
+    cad.add_circle(drain_pts[-1], 60.0, layer="ME-AC-PIPE-DRAIN")
     drain_m = round(polyline_length(drain_pts) / 1000.0, 2)
 
     # 4. Add non-overlapping construction tags & specifications
@@ -231,3 +250,72 @@ def draw_split_ac_1_to_1(
         gas_pipe_length_m=gas_m,
         drain_pipe_length_m=drain_m,
     )
+
+
+def export_hvac_takeoff(
+    items: list[tuple[AcUnitSpec, AcDrawResult]], export_dir: object
+) -> tuple[str, str]:
+    """Export a clean HVAC-only CSV & JSON takeoff schedule for estimating."""
+    import csv
+    import json
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    out_dir = Path(str(export_dir))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = out_dir / "hvac_takeoff.csv"
+    json_path = out_dir / "AI_GAUMINE_HVAC_LATEST.json"
+
+    with csv_path.open("w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.writer(f)
+        writer.writerow(
+            [
+                "Ma may",
+                "Model",
+                "Cong suat (BTU)",
+                "Block Dan Lanh",
+                "Block Dan Nong",
+                "Co ong dong",
+                "Dai ong dong (m)",
+                "Co ong ngung",
+                "Dai ong ngung (m)",
+            ]
+        )
+        for spec, res in items:
+            preset = find_model_spec(spec.model_name, spec.btu)
+            writer.writerow(
+                [
+                    spec.unit_code,
+                    spec.model_name,
+                    spec.btu,
+                    res.indoor_block,
+                    res.outdoor_block,
+                    preset.copper_pipe,
+                    res.gas_pipe_length_m,
+                    preset.drain_pipe,
+                    res.drain_pipe_length_m,
+                ]
+            )
+
+    payload = {
+        "source": "AI_CAD_GAUMINE_HVAC",
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "units": [
+            {
+                "unit_code": spec.unit_code,
+                "model_name": spec.model_name,
+                "btu": spec.btu,
+                "indoor_block": res.indoor_block,
+                "outdoor_block": res.outdoor_block,
+                "copper_pipe": find_model_spec(spec.model_name, spec.btu).copper_pipe,
+                "gas_pipe_length_m": res.gas_pipe_length_m,
+                "drain_pipe": find_model_spec(spec.model_name, spec.btu).drain_pipe,
+                "drain_pipe_length_m": res.drain_pipe_length_m,
+            }
+            for spec, res in items
+        ],
+    }
+    json_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return str(csv_path), str(json_path)
