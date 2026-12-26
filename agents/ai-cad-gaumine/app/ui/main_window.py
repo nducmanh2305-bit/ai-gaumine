@@ -258,18 +258,42 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         win.geometry("390x345")
         win.attributes("-topmost", True)
 
-        ctk.CTkLabel(win, text="Mã máy (VD: AC01, AC02):", anchor="w").pack(
+        ctk.CTkLabel(win, text="Mã máy (chọn gợi ý hoặc tự gõ):", anchor="w").pack(
             fill="x", padx=14, pady=(12, 2)
         )
-        code_entry = ctk.CTkEntry(win)
-        code_entry.insert(0, "AC01")
+        code_entry = ctk.CTkComboBox(
+            win,
+            values=[
+                "AC01",
+                "AC02",
+                "AC03",
+                "AC04",
+                "AC05",
+                "AC-PK",
+                "AC-PN1",
+                "AC-PN2",
+            ],
+        )
+        code_entry.set("AC01")
         code_entry.pack(fill="x", padx=14, pady=2)
 
-        ctk.CTkLabel(win, text="Tên / Mã hiệu máy (VD: DAIKIN_FTKB25):", anchor="w").pack(
-            fill="x", padx=14, pady=(8, 2)
+        ctk.CTkLabel(
+            win, text="Tên / Mã hiệu máy (chọn gợi ý hoặc tự gõ):", anchor="w"
+        ).pack(fill="x", padx=14, pady=(8, 2))
+        model_entry = ctk.CTkComboBox(
+            win,
+            values=[
+                "DAIKIN_FTKB25",
+                "DAIKIN_FTKB35",
+                "DAIKIN_FTKB50",
+                "PANASONIC_XU9ZKH",
+                "PANASONIC_XU12ZKH",
+                "LG_V10API1",
+                "MITSUBISHI_MSY-JY25",
+                "CASPER_GC09IS35",
+            ],
         )
-        model_entry = ctk.CTkEntry(win)
-        model_entry.insert(0, "DAIKIN_FTKB25")
+        model_entry.set("DAIKIN_FTKB25")
         model_entry.pack(fill="x", padx=14, pady=2)
 
         ctk.CTkLabel(win, text="Công suất (BTU):", anchor="w").pack(
