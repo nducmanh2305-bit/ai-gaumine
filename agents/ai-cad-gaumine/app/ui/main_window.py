@@ -288,9 +288,12 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         run_btn.configure(state="disabled", text="Đang phân tích...")
         append_log(f"> Yêu cầu: {text}\n(Đang gửi tới AI phân tích, vui lòng chờ...)")
         screenshot = latest_screenshot_b64["data"]
+        current_state = cad.get_drawing_state()
 
         def worker() -> None:
-            plan = executor.plan(text, screenshot_b64=screenshot)
+            plan = executor.plan(
+                text, screenshot_b64=screenshot, drawing_state=current_state
+            )
 
             def finish() -> None:
                 run_btn.configure(

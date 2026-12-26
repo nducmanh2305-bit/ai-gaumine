@@ -39,9 +39,16 @@ class AgentExecutor:
         self._llm = LLMClient(config)
 
     def plan(
-        self, user_prompt: str, screenshot_b64: str | None = None
+        self,
+        user_prompt: str,
+        screenshot_b64: str | None = None,
+        drawing_state: Any | None = None,
     ) -> PlanResult:
-        state = self._cad.get_drawing_state()
+        state = (
+            drawing_state
+            if drawing_state is not None
+            else self._cad.get_drawing_state()
+        )
         output = self._llm.plan(
             user_prompt=user_prompt,
             drawing_state=state,
