@@ -109,10 +109,15 @@ class LLMClient:
         except Exception as exc:  # noqa: BLE001
             fallback = self._offline_fallback(user_prompt)
             label = "Local AI" if is_local else "LLM"
-            fallback.reasoning = (
-                f"[Lỗi gọi {label}: {exc} — chuyển sang bộ phân tích cục bộ] "
-                + fallback.reasoning
-            )
+            if fallback.actions:
+                fallback.reasoning = (
+                    f"[Lỗi gọi {label}: {exc} — đã xử lý bằng bộ lệnh cục bộ]"
+                )
+            else:
+                fallback.reasoning = (
+                    f"[Lỗi gọi {label}: {exc}] Vui lòng thử bấm lại sau vài giây "
+                    "(hoặc kiểm tra lại Cài đặt AI)."
+                )
             return fallback
 
     @staticmethod
@@ -124,6 +129,7 @@ class LLMClient:
         user_prompt: str,
         screenshot_b64: str | None,
     ) -> str:
+        import time
         import httpx  # type: ignore[import-untyped]
 
         parts: list[dict[str, Any]] = [
@@ -159,6 +165,9 @@ class LLMClient:
             },
         }
         resp = httpx.post(url, headers=headers, json=payload, timeout=45.0)
+        if resp.status_code in (429, 503):
+            time.sleep(1.5)
+            resp = httpx.post(url, headers=headers, json=payload, timeout=45.0)
         if resp.status_code >= 400:
             raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
         data = resp.json()
