@@ -87,9 +87,9 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     ).pack(side="left", padx=4, pady=6)
     ctk.CTkButton(
         quick_frame,
-        text="Tổng dài",
+        text="Đo dài Layer",
         command=lambda: run_quick("sum_lengths_by_layer"),
-        width=90,
+        width=100,
     ).pack(side="left", padx=4, pady=6)
     ctk.CTkButton(
         quick_frame,

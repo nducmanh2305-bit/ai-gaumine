@@ -249,7 +249,10 @@ class MockCadAdapter(CadAdapter):
                 if needle and needle not in name.lower():
                     continue
                 counts[name] = counts.get(name, 0) + 1
-        return [BlockCount(name=k, count=v) for k, v in sorted(counts.items())]
+        return sorted(
+            (BlockCount(name=k, count=v) for k, v in counts.items()),
+            key=lambda b: (-b.count, b.name),
+        )
 
     @staticmethod
     def _segment_len(a: Point2D, b: Point2D) -> float:
@@ -278,10 +281,15 @@ class MockCadAdapter(CadAdapter):
                 continue
             cnt, total = grouped.get(ent.layer, (0, 0.0))
             grouped[ent.layer] = (cnt + 1, total + length)
-        return [
-            LengthSummary(layer=layer, entity_count=cnt, total_length=round(total, 2))
-            for layer, (cnt, total) in sorted(grouped.items())
-        ]
+        return sorted(
+            (
+                LengthSummary(
+                    layer=layer, entity_count=cnt, total_length=round(total, 2)
+                )
+                for layer, (cnt, total) in grouped.items()
+            ),
+            key=lambda s: (-s.total_length, s.layer),
+        )
 
     def send_command(self, command: str) -> ActionResult:
         if not self._connected:

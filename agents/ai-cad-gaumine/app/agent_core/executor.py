@@ -115,21 +115,23 @@ class AgentExecutor:
             )
         if tool == "count_blocks":
             blocks = self._cad.count_blocks(args.get("block_name_filter"))
+            total_blocks = sum(b.count for b in blocks)
             lines = [f"- {b.name}: {b.count}" for b in blocks] or ["(Không có Block nào)"]
             return ActionResult(
                 ok=True,
-                message="Thống kê Block:\n" + "\n".join(lines),
+                message=f"Thống kê Block ({len(blocks)} loại, tổng {total_blocks} block):\n"
+                + "\n".join(lines),
                 data={"blocks": [{"name": b.name, "count": b.count} for b in blocks]},
             )
         if tool == "sum_lengths_by_layer":
             lengths = self._cad.sum_lengths_by_layer(args.get("layer_filter"))
             lines = [
-                f"- {s.layer}: {s.entity_count} đối tượng, tổng dài = {s.total_length}"
+                f"- {s.layer}: {s.entity_count} nét | {s.total_length:,.1f} mm ({s.total_length / 1000.0:,.2f} m)"
                 for s in lengths
             ] or ["(Không có Line/Polyline nào)"]
             return ActionResult(
                 ok=True,
-                message="Tổng chiều dài theo Layer:\n" + "\n".join(lines),
+                message="Đo chiều dài nét theo Layer:\n" + "\n".join(lines),
                 data={
                     "lengths": [
                         {
@@ -163,11 +165,21 @@ class AgentExecutor:
 
         with out_path.open("w", newline="", encoding="utf-8-sig") as f:
             writer = csv.writer(f)
-            writer.writerow(["Loai", "Ten / Layer", "So luong", "Tong chieu dai"])
+            writer.writerow(
+                ["Loai", "Ten / Layer", "So luong", "Tong chieu dai (mm)", "Tong chieu dai (m)"]
+            )
             for b in blocks:
-                writer.writerow(["Block", b.name, b.count, ""])
+                writer.writerow(["Block", b.name, b.count, "", ""])
             for s in lengths:
-                writer.writerow(["LayerLength", s.layer, s.entity_count, s.total_length])
+                writer.writerow(
+                    [
+                        "LayerLength",
+                        s.layer,
+                        s.entity_count,
+                        s.total_length,
+                        round(s.total_length / 1000.0, 2),
+                    ]
+                )
 
         return ActionResult(
             ok=True,

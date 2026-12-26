@@ -250,24 +250,43 @@ class Win32ComCadAdapter(CadAdapter):
         doc = self._doc()
         counts: dict[str, int] = {}
         needle = block_name_filter.lower() if block_name_filter else None
+
+        entities: list[Any] = []
         try:
-            entities = self._select_by_dxf_type(doc, "INSERT")
+            ss = doc.PickfirstSelectionSet
+            if int(ss.Count) > 0:
+                entities = [
+                    ent
+                    for ent in ss
+                    if getattr(ent, "ObjectName", "") == "AcDbBlockReference"
+                ]
         except Exception:  # noqa: BLE001
-            entities = [
-                ent
-                for ent in doc.ModelSpace
-                if getattr(ent, "ObjectName", "") == "AcDbBlockReference"
-            ]
+            entities = []
+
+        if not entities:
+            try:
+                entities = self._select_by_dxf_type(doc, "INSERT")
+            except Exception:  # noqa: BLE001
+                entities = [
+                    ent
+                    for ent in doc.ModelSpace
+                    if getattr(ent, "ObjectName", "") == "AcDbBlockReference"
+                ]
 
         for ent in entities:
             try:
                 name = str(getattr(ent, "EffectiveName", ent.Name))
             except Exception:  # noqa: BLE001
                 continue
+            if name.startswith("*"):
+                continue
             if needle and needle not in name.lower():
                 continue
             counts[name] = counts.get(name, 0) + 1
-        return [BlockCount(name=k, count=v) for k, v in sorted(counts.items())]
+        return sorted(
+            (BlockCount(name=k, count=v) for k, v in counts.items()),
+            key=lambda b: (-b.count, b.name),
+        )
 
     def sum_lengths_by_layer(
         self, layer_filter: str | None = None
@@ -277,15 +296,30 @@ class Win32ComCadAdapter(CadAdapter):
         doc = self._doc()
         grouped: dict[str, tuple[int, float]] = {}
         needle = layer_filter.lower() if layer_filter else None
+
+        entities: list[Any] = []
         try:
-            entities = self._select_by_dxf_type(doc, "LINE,LWPOLYLINE,POLYLINE")
+            ss = doc.PickfirstSelectionSet
+            if int(ss.Count) > 0:
+                entities = [
+                    ent
+                    for ent in ss
+                    if getattr(ent, "ObjectName", "")
+                    in ("AcDbLine", "AcDbPolyline", "AcDb2dPolyline")
+                ]
         except Exception:  # noqa: BLE001
-            entities = [
-                ent
-                for ent in doc.ModelSpace
-                if getattr(ent, "ObjectName", "")
-                in ("AcDbLine", "AcDbPolyline", "AcDb2dPolyline")
-            ]
+            entities = []
+
+        if not entities:
+            try:
+                entities = self._select_by_dxf_type(doc, "LINE,LWPOLYLINE,POLYLINE")
+            except Exception:  # noqa: BLE001
+                entities = [
+                    ent
+                    for ent in doc.ModelSpace
+                    if getattr(ent, "ObjectName", "")
+                    in ("AcDbLine", "AcDbPolyline", "AcDb2dPolyline")
+                ]
 
         for ent in entities:
             try:
@@ -297,10 +331,15 @@ class Win32ComCadAdapter(CadAdapter):
                 continue
             cnt, total = grouped.get(layer, (0, 0.0))
             grouped[layer] = (cnt + 1, total + length)
-        return [
-            LengthSummary(layer=layer, entity_count=cnt, total_length=round(total, 2))
-            for layer, (cnt, total) in sorted(grouped.items())
-        ]
+        return sorted(
+            (
+                LengthSummary(
+                    layer=layer, entity_count=cnt, total_length=round(total, 2)
+                )
+                for layer, (cnt, total) in grouped.items()
+            ),
+            key=lambda s: (-s.total_length, s.layer),
+        )
 
     def send_command(self, command: str) -> ActionResult:
         if not self.is_connected():
