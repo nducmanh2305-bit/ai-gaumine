@@ -254,8 +254,8 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
 
     def open_hvac_dialog() -> None:
         win = ctk.CTkToplevel(root)
-        win.title("Bố trí Điều hòa Cục bộ 1-1")
-        win.geometry("380x290")
+        win.title("Điều Hòa Cục bộ 1-1")
+        win.geometry("390x345")
         win.attributes("-topmost", True)
 
         ctk.CTkLabel(win, text="Mã máy (VD: AC01, AC02):", anchor="w").pack(
@@ -279,6 +279,14 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         ctk.CTkOptionMenu(
             win, values=["9000", "12000", "18000", "24000"], variable=btu_var
         ).pack(fill="x", padx=14, pady=2)
+
+        ctk.CTkLabel(
+            win,
+            text="Mẹo: Nhấn Esc trong AutoCAD trước, rồi bấm nút dưới và click 3 điểm: Dàn lạnh → Dàn nóng → Thoát ngưng.",
+            anchor="w",
+            wraplength=360,
+            text_color="#9ec5fe",
+        ).pack(fill="x", padx=14, pady=(10, 2))
 
         def on_pick_and_draw() -> None:
             unit_code = code_entry.get().strip() or "AC01"

@@ -159,15 +159,25 @@ class AgentExecutor:
 
             if not self._cad.is_connected():
                 return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+            retry_hint = (
+                " (do bạn bấm Esc hoặc AutoCAD đang kẹt lệnh dở). "
+                "Hãy nhấn Esc trong AutoCAD, đảm bảo đang ở tab Model rồi thử lại."
+            )
             p_in = self._cad.pick_point("Click chon vi tri DAN LANH")
             if p_in is None:
-                return ActionResult(ok=False, message="Đã hủy chọn vị trí dàn lạnh.")
+                return ActionResult(
+                    ok=False, message="Chưa lấy được điểm Dàn lạnh" + retry_hint
+                )
             p_out = self._cad.pick_point("Click chon vi tri DAN NONG")
             if p_out is None:
-                return ActionResult(ok=False, message="Đã hủy chọn vị trí dàn nóng.")
+                return ActionResult(
+                    ok=False, message="Chưa lấy được điểm Dàn nóng" + retry_hint
+                )
             p_drain = self._cad.pick_point("Click chon vi tri THOAT NUOC NGUNG")
             if p_drain is None:
-                return ActionResult(ok=False, message="Đã hủy chọn vị trí thoát nước ngưng.")
+                return ActionResult(
+                    ok=False, message="Chưa lấy được điểm Thoát nước ngưng" + retry_hint
+                )
             spec = AcUnitSpec(
                 unit_code=str(args.get("unit_code", "AC01")),
                 model_name=str(args.get("model_name", "DAIKIN_FTKB25")),
