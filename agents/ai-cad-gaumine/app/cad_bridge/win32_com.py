@@ -352,3 +352,54 @@ class Win32ComCadAdapter(CadAdapter):
         cmd = command if command.endswith("\n") else f"{command}\n"
         doc.SendCommand(cmd)
         return ActionResult(ok=True, message=f"Đã gửi lệnh: {command.strip()}")
+
+    def pick_point(self, prompt: str) -> Point2D | None:
+        if not self.is_connected():
+            return None
+        doc = self._doc()
+        try:
+            # Bring AutoCAD prompt into focus and ask user to click a point
+            pt = doc.Utility.GetPoint(None, f"\n{prompt}: ")
+            return (float(pt[0]), float(pt[1]))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def insert_named_box_block(
+        self,
+        block_name: str,
+        position: Point2D,
+        width: float,
+        height: float,
+        layer: str | None = None,
+    ) -> ActionResult:
+        if not self.is_connected():
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        doc = self._doc()
+        clean_name = "".join(
+            ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in block_name.strip()
+        )
+        if not clean_name:
+            return ActionResult(ok=False, message="Tên Block không hợp lệ.")
+
+        try:
+            doc.Blocks.Item(clean_name)
+        except Exception:  # noqa: BLE001
+            blk = doc.Blocks.Add(_to_variant_3d((0.0, 0.0)), clean_name)
+            hw, hh = width / 2.0, height / 2.0
+            pts = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)]
+            poly = blk.AddLightWeightPolyline(_to_variant_2d_flat(pts))
+            poly.Closed = True
+            # Add diagonal orientation tick so unit direction is visible
+            blk.AddLine(_to_variant_3d((-hw, 0.0)), _to_variant_3d((hw, 0.0)))
+
+        ref = doc.ModelSpace.InsertBlock(
+            _to_variant_3d(position), clean_name, 1.0, 1.0, 1.0, 0.0
+        )
+        if layer:
+            doc.Layers.Add(layer)
+            ref.Layer = layer
+        return ActionResult(
+            ok=True,
+            message=f"Đã chèn Block '{clean_name}' tại {position}.",
+            data={"block_name": clean_name},
+        )

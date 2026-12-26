@@ -127,3 +127,18 @@ class CadAdapter(ABC):
     @abstractmethod
     def send_command(self, command: str) -> ActionResult:
         """Send a raw AutoCAD command string to the active document."""
+
+    @abstractmethod
+    def pick_point(self, prompt: str) -> Point2D | None:
+        """Prompt user to pick a 2D point interactively in AutoCAD."""
+
+    @abstractmethod
+    def insert_named_box_block(
+        self,
+        block_name: str,
+        position: Point2D,
+        width: float,
+        height: float,
+        layer: str | None = None,
+    ) -> ActionResult:
+        """Insert a named rectangular block (creating its definition if missing)."""

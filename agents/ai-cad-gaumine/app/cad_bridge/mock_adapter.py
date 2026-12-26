@@ -300,3 +300,37 @@ class MockCadAdapter(CadAdapter):
             return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
         self.command_history.append(command)
         return ActionResult(ok=True, message=f"Đã gửi lệnh CAD: {command.strip()}")
+
+    def pick_point(self, prompt: str) -> Point2D | None:
+        if not self._connected:
+            return None
+        return (0.0, 0.0)
+
+    def insert_named_box_block(
+        self,
+        block_name: str,
+        position: Point2D,
+        width: float,
+        height: float,
+        layer: str | None = None,
+    ) -> ActionResult:
+        if not self._connected:
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        target = self._target_layer(layer)
+        self._entities.append(
+            _MockEntity(
+                kind="BlockReference",
+                layer=target,
+                payload={
+                    "name": block_name,
+                    "position": position,
+                    "width": width,
+                    "height": height,
+                },
+            )
+        )
+        return ActionResult(
+            ok=True,
+            message=f"Đã chèn Block '{block_name}' ({width}x{height}) tại {position} trên layer '{target}'.",
+            data={"block_name": block_name, "layer": target},
+        )

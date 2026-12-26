@@ -154,6 +154,27 @@ class AgentExecutor:
             )
         if tool == "export_takeoff_csv":
             return self._export_takeoff_csv(str(args.get("filename", "takeoff_report.csv")))
+        if tool == "design_split_ac_1_to_1":
+            from app.hvac_designer import AcUnitSpec, draw_split_ac_1_to_1
+
+            if not self._cad.is_connected():
+                return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+            p_in = self._cad.pick_point("Click chon vi tri DAN LANH")
+            if p_in is None:
+                return ActionResult(ok=False, message="Đã hủy chọn vị trí dàn lạnh.")
+            p_out = self._cad.pick_point("Click chon vi tri DAN NONG")
+            if p_out is None:
+                return ActionResult(ok=False, message="Đã hủy chọn vị trí dàn nóng.")
+            p_drain = self._cad.pick_point("Click chon vi tri THOAT NUOC NGUNG")
+            if p_drain is None:
+                return ActionResult(ok=False, message="Đã hủy chọn vị trí thoát nước ngưng.")
+            spec = AcUnitSpec(
+                unit_code=str(args.get("unit_code", "AC01")),
+                model_name=str(args.get("model_name", "DAIKIN_FTKB25")),
+                btu=int(args.get("btu", 12000)),
+            )
+            res = draw_split_ac_1_to_1(self._cad, spec, p_in, p_out, p_drain)
+            return ActionResult(ok=res.ok, message=res.message)
         if tool == "send_command":
             return self._cad.send_command(str(args["command"]))
 

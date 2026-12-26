@@ -78,6 +78,15 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "parameters": {"filename": "str (mặc định takeoff_report.csv)"},
     },
     {
+        "name": "design_split_ac_1_to_1",
+        "description": "Vẽ cụm điều hòa cục bộ 1-1 (Dàn lạnh, Dàn nóng, ống đồng, ống thoát ngưng, tag & dim). Nếu không truyền tọa độ, app sẽ mời người dùng click 3 điểm trực tiếp trên AutoCAD.",
+        "parameters": {
+            "unit_code": "str (mã máy, vd AC01)",
+            "model_name": "str (tên/mã hiệu máy, vd DAIKIN_FTKB25)",
+            "btu": "int (9000 | 12000 | 18000 | 24000)",
+        },
+    },
+    {
         "name": "send_command",
         "description": "Gửi lệnh AutoCAD nguyên bản khi các tool trên chưa hỗ trợ.",
         "parameters": {"command": "str"},

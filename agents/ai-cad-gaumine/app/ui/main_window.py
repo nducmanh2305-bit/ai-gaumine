@@ -252,27 +252,84 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
             side="right"
         )
 
+    def open_hvac_dialog() -> None:
+        win = ctk.CTkToplevel(root)
+        win.title("Bố trí Điều hòa Cục bộ 1-1")
+        win.geometry("380x290")
+        win.attributes("-topmost", True)
+
+        ctk.CTkLabel(win, text="Mã máy (VD: AC01, AC02):", anchor="w").pack(
+            fill="x", padx=14, pady=(12, 2)
+        )
+        code_entry = ctk.CTkEntry(win)
+        code_entry.insert(0, "AC01")
+        code_entry.pack(fill="x", padx=14, pady=2)
+
+        ctk.CTkLabel(win, text="Tên / Mã hiệu máy (VD: DAIKIN_FTKB25):", anchor="w").pack(
+            fill="x", padx=14, pady=(8, 2)
+        )
+        model_entry = ctk.CTkEntry(win)
+        model_entry.insert(0, "DAIKIN_FTKB25")
+        model_entry.pack(fill="x", padx=14, pady=2)
+
+        ctk.CTkLabel(win, text="Công suất (BTU):", anchor="w").pack(
+            fill="x", padx=14, pady=(8, 2)
+        )
+        btu_var = tk.StringVar(value="12000")
+        ctk.CTkOptionMenu(
+            win, values=["9000", "12000", "18000", "24000"], variable=btu_var
+        ).pack(fill="x", padx=14, pady=2)
+
+        def on_pick_and_draw() -> None:
+            unit_code = code_entry.get().strip() or "AC01"
+            model_name = model_entry.get().strip() or "DAIKIN_FTKB25"
+            btu = int(btu_var.get())
+            win.destroy()
+            append_log(
+                f"Mời bạn sang AutoCAD click lần lượt 3 điểm cho {unit_code} "
+                "(1. Dàn lạnh -> 2. Dàn nóng -> 3. Thoát nước ngưng)..."
+            )
+            root.update_idletasks()
+            res = executor.execute_action(
+                PlannedAction(
+                    tool="design_split_ac_1_to_1",
+                    args={"unit_code": unit_code, "model_name": model_name, "btu": btu},
+                )
+            )
+            append_log(res.message)
+            refresh_state()
+
+        ctk.CTkButton(
+            win, text="Chọn 3 điểm trên AutoCAD & Vẽ", command=on_pick_and_draw, height=36
+        ).pack(fill="x", padx=14, pady=16)
+
     ctk.CTkButton(
-        quick_frame, text="Quét", command=on_capture_screen, width=80
-    ).pack(side="left", padx=4, pady=6)
+        quick_frame, text="Quét", command=on_capture_screen, width=65
+    ).pack(side="left", padx=3, pady=6)
     ctk.CTkButton(
         quick_frame,
         text="Đếm Block",
         command=lambda: run_quick("count_blocks"),
-        width=95,
-    ).pack(side="left", padx=4, pady=6)
+        width=85,
+    ).pack(side="left", padx=3, pady=6)
+    ctk.CTkButton(
+        quick_frame,
+        text="Bố trí ĐH",
+        command=open_hvac_dialog,
+        width=85,
+    ).pack(side="left", padx=3, pady=6)
     ctk.CTkButton(
         quick_frame,
         text="Xuất CSV",
         command=lambda: run_quick("export_takeoff_csv"),
-        width=90,
-    ).pack(side="left", padx=4, pady=6)
+        width=80,
+    ).pack(side="left", padx=3, pady=6)
     ctk.CTkButton(
         quick_frame,
         text="Cài đặt AI",
         command=open_ai_settings,
-        width=95,
-    ).pack(side="left", padx=4, pady=6)
+        width=85,
+    ).pack(side="left", padx=3, pady=6)
 
     # --- Prompt Box ---
     ctk.CTkLabel(root, text="Yêu cầu kỹ thuật (Tiếng Việt / CAD):", anchor="w").pack(
