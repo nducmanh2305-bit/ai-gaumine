@@ -224,7 +224,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                         json={"contents": [{"parts": [{"text": "Reply OK"}]}]},
                         timeout=15.0,
                     )
-                    if r.status_code < 400:
+                    if r.status_code < 400 and "candidates" in r.json():
                         status_lbl.configure(text="Gemini OK! Kết nối thành công.")
                     else:
                         status_lbl.configure(
