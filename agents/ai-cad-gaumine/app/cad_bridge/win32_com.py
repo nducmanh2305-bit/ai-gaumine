@@ -416,3 +416,99 @@ class Win32ComCadAdapter(CadAdapter):
             message=f"Đã chèn Block '{clean_name}' tại {position}.",
             data={"block_name": clean_name},
         )
+
+    def insert_hvac_block(
+        self,
+        block_name: str,
+        position: Point2D,
+        width: float,
+        height: float,
+        kind: str = "indoor",
+        rotation_deg: float = 0.0,
+        layer: str | None = None,
+    ) -> ActionResult:
+        if not self.is_connected():
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        import math
+
+        doc = self._doc()
+        clean_name = "".join(
+            ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in block_name.strip()
+        )
+        if not clean_name:
+            return ActionResult(ok=False, message="Tên Block không hợp lệ.")
+
+        try:
+            doc.Blocks.Item(clean_name)
+        except Exception:  # noqa: BLE001
+            blk = doc.Blocks.Add(_to_variant_3d((0.0, 0.0)), clean_name)
+            hw, hh = width / 2.0, height / 2.0
+            pts = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)]
+            poly = blk.AddLightWeightPolyline(_to_variant_2d_flat(pts))
+            poly.Closed = True
+
+            if kind == "outdoor":
+                # Quạt tản nhiệt tròn + cánh quạt chữ X dễ nhận diện Dàn nóng
+                r = min(hw, hh) * 0.72
+                blk.AddCircle(_to_variant_3d((0.0, 0.0)), r)
+                d = r * 0.7
+                blk.AddLine(_to_variant_3d((-d, -d)), _to_variant_3d((d, d)))
+                blk.AddLine(_to_variant_3d((-d, d)), _to_variant_3d((d, -d)))
+                blk.AddText("DN", _to_variant_3d((-hw + 20.0, hh - 70.0)), 50.0)
+            else:
+                # Khe gió + 3 mũi tên hướng thổi cho Dàn lạnh
+                blk.AddLine(
+                    _to_variant_3d((-hw * 0.85, -hh * 0.35)),
+                    _to_variant_3d((hw * 0.85, -hh * 0.35)),
+                )
+                for ax in (-hw * 0.5, 0.0, hw * 0.5):
+                    blk.AddLine(
+                        _to_variant_3d((ax, -hh * 0.55)),
+                        _to_variant_3d((ax, -hh - 140.0)),
+                    )
+                    blk.AddLine(
+                        _to_variant_3d((ax - 35.0, -hh - 85.0)),
+                        _to_variant_3d((ax, -hh - 140.0)),
+                    )
+                    blk.AddLine(
+                        _to_variant_3d((ax + 35.0, -hh - 85.0)),
+                        _to_variant_3d((ax, -hh - 140.0)),
+                    )
+                blk.AddText("DL", _to_variant_3d((-hw + 20.0, hh - 70.0)), 50.0)
+
+        rot_rad = math.radians(rotation_deg)
+        ref = doc.ModelSpace.InsertBlock(
+            _to_variant_3d(position), clean_name, 1.0, 1.0, 1.0, rot_rad
+        )
+        if layer:
+            doc.Layers.Add(layer)
+            ref.Layer = layer
+        return ActionResult(
+            ok=True,
+            message=f"Đã chèn Block '{clean_name}' tại {position} (xoay {rotation_deg}°).",
+            data={"block_name": clean_name},
+        )
+
+    def list_open_documents(self) -> list[str]:
+        if not self.is_connected():
+            return []
+        try:
+            return [str(d.Name) for d in self._acad.Documents]
+        except Exception:  # noqa: BLE001
+            return []
+
+    def activate_document(self, drawing_name: str) -> ActionResult:
+        if not self.is_connected():
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        try:
+            for d in self._acad.Documents:
+                if str(d.Name) == drawing_name:
+                    d.Activate()
+                    return ActionResult(
+                        ok=True, message=f"Đã chuyển sang tab '{drawing_name}'."
+                    )
+            return ActionResult(
+                ok=False, message=f"Không tìm thấy tab '{drawing_name}' đang mở."
+            )
+        except Exception as exc:  # noqa: BLE001
+            return ActionResult(ok=False, message=f"Không chuyển được tab: {exc}")

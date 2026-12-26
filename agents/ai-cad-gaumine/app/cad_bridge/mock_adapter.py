@@ -334,3 +334,32 @@ class MockCadAdapter(CadAdapter):
             message=f"Đã chèn Block '{block_name}' ({width}x{height}) tại {position} trên layer '{target}'.",
             data={"block_name": block_name, "layer": target},
         )
+
+    def insert_hvac_block(
+        self,
+        block_name: str,
+        position: Point2D,
+        width: float,
+        height: float,
+        kind: str = "indoor",
+        rotation_deg: float = 0.0,
+        layer: str | None = None,
+    ) -> ActionResult:
+        return self.insert_named_box_block(
+            block_name=block_name,
+            position=position,
+            width=width,
+            height=height,
+            layer=layer,
+        )
+
+    def list_open_documents(self) -> list[str]:
+        if not self._connected:
+            return []
+        return [self._drawing_name]
+
+    def activate_document(self, drawing_name: str) -> ActionResult:
+        if not self._connected:
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        self._drawing_name = drawing_name
+        return ActionResult(ok=True, message=f"Đã chuyển sang tab '{drawing_name}'.")

@@ -142,3 +142,24 @@ class CadAdapter(ABC):
         layer: str | None = None,
     ) -> ActionResult:
         """Insert a named rectangular block (creating its definition if missing)."""
+
+    @abstractmethod
+    def insert_hvac_block(
+        self,
+        block_name: str,
+        position: Point2D,
+        width: float,
+        height: float,
+        kind: str = "indoor",
+        rotation_deg: float = 0.0,
+        layer: str | None = None,
+    ) -> ActionResult:
+        """Insert a distinct indoor (airflow arrows) or outdoor (fan) HVAC block."""
+
+    @abstractmethod
+    def list_open_documents(self) -> list[str]:
+        """Return names of all currently open drawings in AutoCAD."""
+
+    @abstractmethod
+    def activate_document(self, drawing_name: str) -> ActionResult:
+        """Switch AutoCAD's active tab to the specified drawing name."""

@@ -83,6 +83,14 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     )
     update_btn.pack(side="right", padx=(4, 2), pady=4)
 
+    doc_var = tk.StringVar(value="(Chưa có tab)")
+
+    def on_select_doc(choice: str) -> None:
+        if choice and choice != "(Chưa có tab)":
+            res = cad.activate_document(choice)
+            append_log(res.message)
+            refresh_state()
+
     def refresh_state() -> None:
         state = cad.get_drawing_state()
         if state.connected:
@@ -91,10 +99,15 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
             )
             connect_btn.configure(text="Làm mới CAD")
             disconnect_btn.configure(state="normal")
+            docs = cad.list_open_documents() or [state.drawing_name]
+            doc_menu.configure(values=docs, state="normal")
+            doc_var.set(state.drawing_name)
         else:
             status_var.set("Chưa kết nối AutoCAD")
             connect_btn.configure(text="Kết nối AutoCAD đang mở")
             disconnect_btn.configure(state="disabled")
+            doc_menu.configure(values=["(Chưa có tab)"], state="disabled")
+            doc_var.set("(Chưa có tab)")
 
     def on_connect() -> None:
         res = cad.connect()
@@ -125,6 +138,18 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         state="disabled",
     )
     disconnect_btn.pack(side="right")
+
+    doc_frame = ctk.CTkFrame(root, fg_color="transparent")
+    doc_frame.pack(fill="x", padx=12, pady=(0, 4))
+    ctk.CTkLabel(doc_frame, text="Tab CAD:", width=65, anchor="w").pack(side="left")
+    doc_menu = ctk.CTkOptionMenu(
+        doc_frame,
+        variable=doc_var,
+        values=["(Chưa có tab)"],
+        command=on_select_doc,
+        state="disabled",
+    )
+    doc_menu.pack(side="left", fill="x", expand=True)
 
     # --- Quick Actions & Screen Capture ---
     quick_frame = ctk.CTkFrame(root)
@@ -253,11 +278,17 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         )
 
     def open_hvac_dialog() -> None:
-        from app.hvac_designer import AC_CATALOG, find_model_spec, get_models_for_btu
+        from app.hvac_designer import (
+            AC_CATALOG,
+            AcUnitSpec,
+            draw_split_ac_1_to_1,
+            find_model_spec,
+            get_models_for_btu,
+        )
 
         win = ctk.CTkToplevel(root)
         win.title("Điều Hòa Cục bộ 1-1")
-        win.geometry("410x440")
+        win.geometry("420x540")
         win.attributes("-topmost", True)
 
         def parse_size(raw: str, fallback: tuple[float, float]) -> tuple[float, float]:
@@ -270,6 +301,9 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                 except ValueError:
                     pass
             return fallback
+
+        def parse_rot(label: str) -> float:
+            return float(label.split("°")[0].strip())
 
         def format_code_with_btu(base_code: str, btu: int) -> str:
             prefix = base_code.split("-")[0] if "-" in base_code else base_code
@@ -299,10 +333,27 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         ctk.CTkLabel(size_frame, text="Dàn nóng (RxS mm):", anchor="w").grid(
             row=0, column=1, sticky="w"
         )
-        dl_size_entry = ctk.CTkEntry(size_frame, width=180)
-        dn_size_entry = ctk.CTkEntry(size_frame, width=180)
+        dl_size_entry = ctk.CTkEntry(size_frame, width=185)
+        dn_size_entry = ctk.CTkEntry(size_frame, width=185)
         dl_size_entry.grid(row=1, column=0, padx=(0, 8), pady=2)
         dn_size_entry.grid(row=1, column=1, pady=2)
+
+        rot_frame = ctk.CTkFrame(win, fg_color="transparent")
+        ctk.CTkLabel(rot_frame, text="Hướng Dàn lạnh:", anchor="w").grid(
+            row=0, column=0, sticky="w", padx=(0, 8)
+        )
+        ctk.CTkLabel(rot_frame, text="Hướng Dàn nóng:", anchor="w").grid(
+            row=0, column=1, sticky="w"
+        )
+        rot_options = ["0° (Ngang)", "90° (Dọc)", "180° (Ngược)", "270° (Dọc ngược)"]
+        dl_rot_var = tk.StringVar(value=rot_options[0])
+        dn_rot_var = tk.StringVar(value=rot_options[0])
+        ctk.CTkOptionMenu(
+            rot_frame, values=rot_options, variable=dl_rot_var, width=185
+        ).grid(row=1, column=0, padx=(0, 8), pady=2)
+        ctk.CTkOptionMenu(
+            rot_frame, values=rot_options, variable=dn_rot_var, width=185
+        ).grid(row=1, column=1, pady=2)
 
         def sync_from_btu(choice: str) -> None:
             btu = int(choice)
@@ -352,53 +403,134 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         lbl_code.pack(fill="x", padx=14, pady=(8, 2))
         code_entry.pack(fill="x", padx=14, pady=2)
         size_frame.pack(fill="x", padx=14, pady=(8, 2))
+        rot_frame.pack(fill="x", padx=14, pady=(6, 2))
 
         sync_from_btu("12000")
 
         ctk.CTkLabel(
             win,
-            text="Mẹo: Nhấn Esc trong AutoCAD trước, rồi bấm nút dưới và click 3 điểm: Dàn lạnh → Dàn nóng → Thoát ngưng.",
+            text="Mẹo: Bấm 'AI Gợi ý vị trí' để AI xem mặt bằng trước, hoặc nhấn Esc trong CAD rồi bấm 'Chọn 3 điểm & Vẽ'.",
             anchor="w",
-            wraplength=380,
+            wraplength=390,
             text_color="#9ec5fe",
-        ).pack(fill="x", padx=14, pady=(10, 2))
+        ).pack(fill="x", padx=14, pady=(8, 2))
+
+        def on_ai_advise() -> None:
+            win.withdraw()
+            root.withdraw()
+            root.update()
+            cap = capture_primary_screen()
+            root.deiconify()
+            win.deiconify()
+            if not cap.ok:
+                append_log(cap.message)
+                return
+            adv_btn.configure(state="disabled", text="AI đang xem mặt bằng...")
+            append_log("Đang gửi ảnh mặt bằng để AI đề xuất vị trí lắp đặt điều hòa...")
+            cur_state = cad.get_drawing_state()
+            advisor_prompt = (
+                "Hãy quan sát kỹ mặt bằng trong ảnh màn hình và chỉ MÔ TẢ / GỢI Ý phương án "
+                "lắp đặt điều hòa hợp lý nhất (KHÔNG chạy tool nào, để actions=[]): "
+                "1) Từng phòng nên đặt công suất bao nhiêu BTU, "
+                "2) Vị trí tường đặt Dàn lạnh (tránh thổi thẳng vào đầu giường/sofa), "
+                "3) Vị trí đặt Dàn nóng ngoài ban công/logia, "
+                "4) Hướng đi ống đồng và điểm thoát nước ngưng gần nhất."
+            )
+
+            def worker() -> None:
+                plan = executor.plan(
+                    advisor_prompt,
+                    screenshot_b64=cap.image_base64,
+                    drawing_state=cur_state,
+                )
+
+                def done() -> None:
+                    adv_btn.configure(state="normal", text="AI Gợi ý vị trí mặt bằng")
+                    append_log(f"[AI Tư vấn Điều hòa]:\n{plan.reasoning}")
+
+                root.after(0, done)
+
+            threading.Thread(target=worker, daemon=True).start()
 
         def on_pick_and_draw() -> None:
+            if not cad.is_connected():
+                append_log("Chưa kết nối AutoCAD. Hãy bấm 'Kết nối AutoCAD đang mở' trước.")
+                return
             btu = int(btu_var.get())
             model_name = model_entry.get().strip() or get_models_for_btu(btu)[0].model_name
             unit_code = code_entry.get().strip() or f"AC01-{btu // 1000}K"
             default_spec = find_model_spec(model_name, btu)
             in_sz = parse_size(dl_size_entry.get(), default_spec.indoor_size)
             out_sz = parse_size(dn_size_entry.get(), default_spec.outdoor_size)
+            in_rot = parse_rot(dl_rot_var.get())
+            out_rot = parse_rot(dn_rot_var.get())
             win.destroy()
-            append_log(
-                f"Mời bạn sang AutoCAD click lần lượt 3 điểm cho {unit_code} ({model_name} - {btu} BTU) "
-                "(1. Dàn lạnh -> 2. Dàn nóng -> 3. Thoát nước ngưng)..."
-            )
+
+            hud = ctk.CTkToplevel(root)
+            hud.title("Đang chọn điểm AutoCAD")
+            hud.geometry("380x70+20+20")
+            hud.attributes("-topmost", True)
+            hud_var = tk.StringVar(value="BƯỚC 1/3: Click vào vị trí DÀN LẠNH trên AutoCAD")
+            ctk.CTkLabel(
+                hud, textvariable=hud_var, font=("Segoe UI", 13, "bold"), text_color="#ffd166"
+            ).pack(expand=True, fill="both", padx=12, pady=12)
+
             root.iconify()
-            root.update()
+            hud.update()
+
+            retry_hint = (
+                " (do bạn bấm Esc hoặc AutoCAD đang kẹt lệnh dở). "
+                "Hãy nhấn Esc trong AutoCAD rồi thử lại."
+            )
             try:
-                res = executor.execute_action(
-                    PlannedAction(
-                        tool="design_split_ac_1_to_1",
-                        args={
-                            "unit_code": unit_code,
-                            "model_name": model_name,
-                            "btu": btu,
-                            "indoor_size": [in_sz[0], in_sz[1]],
-                            "outdoor_size": [out_sz[0], out_sz[1]],
-                        },
-                    )
+                p_in = cad.pick_point("[1/3] Click vi tri DAN LANH")
+                if p_in is None:
+                    append_log("Chưa lấy được điểm Dàn lạnh" + retry_hint)
+                    return
+
+                hud_var.set("BƯỚC 2/3: Click vào vị trí DÀN NÓNG trên AutoCAD")
+                hud.update()
+                p_out = cad.pick_point("[2/3] Click vi tri DAN NONG")
+                if p_out is None:
+                    append_log("Chưa lấy được điểm Dàn nóng" + retry_hint)
+                    return
+
+                hud_var.set("BƯỚC 3/3: Click vào vị trí THOÁT NƯỚC NGƯNG")
+                hud.update()
+                p_drain = cad.pick_point("[3/3] Click vi tri THOAT NUOC NGUNG")
+                if p_drain is None:
+                    append_log("Chưa lấy được điểm Thoát nước ngưng" + retry_hint)
+                    return
+
+                spec = AcUnitSpec(
+                    unit_code=unit_code,
+                    model_name=model_name,
+                    btu=btu,
+                    indoor_size=in_sz,
+                    outdoor_size=out_sz,
+                    indoor_rotation=in_rot,
+                    outdoor_rotation=out_rot,
                 )
+                res = draw_split_ac_1_to_1(cad, spec, p_in, p_out, p_drain)
+                append_log(res.message)
+                refresh_state()
             finally:
+                hud.destroy()
                 root.deiconify()
                 root.lift()
-            append_log(res.message)
-            refresh_state()
+
+        adv_btn = ctk.CTkButton(
+            win,
+            text="AI Gợi ý vị trí mặt bằng",
+            command=on_ai_advise,
+            fg_color="#2b6cb0",
+            height=32,
+        )
+        adv_btn.pack(fill="x", padx=14, pady=(8, 4))
 
         ctk.CTkButton(
             win, text="Chọn 3 điểm trên AutoCAD & Vẽ", command=on_pick_and_draw, height=36
-        ).pack(fill="x", padx=14, pady=12)
+        ).pack(fill="x", padx=14, pady=(4, 12))
 
     ctk.CTkButton(
         quick_frame, text="Quét", command=on_capture_screen, width=65

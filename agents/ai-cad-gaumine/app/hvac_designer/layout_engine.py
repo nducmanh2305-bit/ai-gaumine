@@ -75,6 +75,8 @@ class AcUnitSpec:
     btu: int = 12000
     indoor_size: tuple[float, float] | None = None
     outdoor_size: tuple[float, float] | None = None
+    indoor_rotation: float = 0.0
+    outdoor_rotation: float = 0.0
 
 
 @dataclass
@@ -138,19 +140,23 @@ def draw_split_ac_1_to_1(
 
     ensure_hvac_layers(cad)
 
-    # 1. Insert searchable named blocks for Indoor and Outdoor units
-    cad.insert_named_box_block(
+    # 1. Insert distinct searchable named blocks (DL with airflow arrows, DN with fan)
+    cad.insert_hvac_block(
         indoor_block,
         indoor_pos,
         width=indoor_size[0],
         height=indoor_size[1],
+        kind="indoor",
+        rotation_deg=spec.indoor_rotation,
         layer="ME-AC-INDOOR",
     )
-    cad.insert_named_box_block(
+    cad.insert_hvac_block(
         outdoor_block,
         outdoor_pos,
         width=outdoor_size[0],
         height=outdoor_size[1],
+        kind="outdoor",
+        rotation_deg=spec.outdoor_rotation,
         layer="ME-AC-OUTDOOR",
     )
 
@@ -159,44 +165,47 @@ def draw_split_ac_1_to_1(
     cad.add_polyline(gas_pts, closed=False, layer="ME-AC-PIPE-GAS")
     gas_m = round(polyline_length(gas_pts) / 1000.0, 2)
 
-    # 3. Route condensate drain pipe (Indoor -> Drain point)
+    # 3. Route condensate drain pipe (Indoor -> Drain point) + end marker
     drain_pts = route_orthogonal(indoor_pos, drain_pos, horizontal_first=False)
     cad.add_polyline(drain_pts, closed=False, layer="ME-AC-PIPE-DRAIN")
+    cad.add_circle(drain_pos, 60.0, layer="ME-AC-PIPE-DRAIN")
     drain_m = round(polyline_length(drain_pts) / 1000.0, 2)
 
-    # 4. Add construction tags & specifications
+    # 4. Add non-overlapping construction tags & specifications
+    in_offset = max(indoor_size[0], indoor_size[1]) / 2.0 + 180.0
+    out_offset = max(outdoor_size[0], outdoor_size[1]) / 2.0 + 180.0
     cad.add_text(
         f"{unit_code} | DL {model_code} ({spec.btu} BTU)",
-        (indoor_pos[0], indoor_pos[1] + indoor_size[1] / 2.0 + 140.0),
-        height=130.0,
+        (indoor_pos[0], indoor_pos[1] + in_offset),
+        height=120.0,
         layer="ME-AC-TEXT",
     )
     cad.add_text(
         f"{unit_code} | DN {model_code} ({spec.btu} BTU)",
-        (outdoor_pos[0], outdoor_pos[1] + outdoor_size[1] / 2.0 + 140.0),
-        height=130.0,
+        (outdoor_pos[0], outdoor_pos[1] + out_offset),
+        height=120.0,
         layer="ME-AC-TEXT",
     )
 
-    gas_mid = gas_pts[1] if len(gas_pts) == 3 else (
-        (gas_pts[0][0] + gas_pts[1][0]) / 2.0,
-        (gas_pts[0][1] + gas_pts[1][1]) / 2.0,
+    gas_mid = (
+        (gas_pts[0][0] + gas_pts[-1][0]) / 2.0 + 120.0,
+        (gas_pts[0][1] + gas_pts[-1][1]) / 2.0,
     )
     cad.add_text(
         f"Ong dong {preset.copper_pipe} + Bao on (L={gas_m}m)",
-        (gas_mid[0], gas_mid[1] + 120.0),
-        height=110.0,
+        gas_mid,
+        height=105.0,
         layer="ME-AC-TEXT",
     )
 
-    drain_mid = drain_pts[1] if len(drain_pts) == 3 else (
-        (drain_pts[0][0] + drain_pts[1][0]) / 2.0,
-        (drain_pts[0][1] + drain_pts[1][1]) / 2.0,
+    drain_mid = (
+        (drain_pts[0][0] + drain_pts[-1][0]) / 2.0 - 120.0,
+        (drain_pts[0][1] + drain_pts[-1][1]) / 2.0 - 220.0,
     )
     cad.add_text(
         f"Thoat ngung {preset.drain_pipe} doc i>=1% (L={drain_m}m)",
-        (drain_mid[0], drain_mid[1] - 180.0),
-        height=110.0,
+        drain_mid,
+        height=105.0,
         layer="ME-AC-TEXT",
     )
 

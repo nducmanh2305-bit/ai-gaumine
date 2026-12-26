@@ -190,6 +190,8 @@ class AgentExecutor:
                 outdoor_size=(float(outdoor_sz[0]), float(outdoor_sz[1]))
                 if outdoor_sz
                 else None,
+                indoor_rotation=float(args.get("indoor_rotation", 0.0)),
+                outdoor_rotation=float(args.get("outdoor_rotation", 0.0)),
             )
             res = draw_split_ac_1_to_1(self._cad, spec, p_in, p_out, p_drain)
             return ActionResult(ok=res.ok, message=res.message)

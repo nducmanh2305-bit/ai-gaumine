@@ -17,6 +17,9 @@ class TestMockCadAdapter(unittest.TestCase):
         self.assertFalse(res.ok)
         self.cad.connect()
         self.assertTrue(self.cad.is_connected())
+        self.assertEqual(self.cad.list_open_documents(), ["NoiThat_CanHo_A1.dwg"])
+        self.assertTrue(self.cad.activate_document("MatBang_DienNuoc.dwg").ok)
+        self.assertEqual(self.cad.get_drawing_state().drawing_name, "MatBang_DienNuoc.dwg")
         self.assertTrue(self.cad.disconnect().ok)
         self.assertFalse(self.cad.is_connected())
 
