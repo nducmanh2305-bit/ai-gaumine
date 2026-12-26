@@ -133,7 +133,7 @@ class AgentExecutor:
             ] or ["(Không có Line/Polyline nào)"]
             return ActionResult(
                 ok=True,
-                message="Đo chiều dài nét theo Layer:\n" + "\n".join(lines),
+                message="Độ dài:\n" + "\n".join(lines),
                 data={
                     "lengths": [
                         {

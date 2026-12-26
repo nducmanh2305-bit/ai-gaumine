@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+
+
+SETTINGS_FILE = Path.home() / ".ai_cad_gaumine.json"
+
+DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 
 
 def find_ai_gaumine_drive_dir() -> Path | None:
@@ -34,22 +41,52 @@ def find_ai_gaumine_drive_dir() -> Path | None:
     return None
 
 
+def load_local_settings() -> dict[str, str]:
+    if SETTINGS_FILE.exists():
+        try:
+            data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {str(k): str(v) for k, v in data.items()}
+        except Exception:  # noqa: BLE001
+            pass
+    return {}
+
+
+def save_local_settings(api_key: str, base_url: str, model: str) -> Path:
+    payload = {
+        "llm_api_key": api_key.strip(),
+        "llm_base_url": base_url.strip(),
+        "llm_model": model.strip(),
+    }
+    SETTINGS_FILE.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return SETTINGS_FILE
+
+
 @dataclass
 class AppConfig:
-    """Runtime configuration loaded from environment variables or defaults."""
+    """Runtime configuration loaded from environment variables or local settings."""
 
     app_name: str = "AI CAD Gaumine"
     version: str = "0.1.0-mvp"
     llm_provider: str = os.getenv("GAUMINE_LLM_PROVIDER", "openai_compatible")
     llm_api_key: str = os.getenv("GAUMINE_LLM_API_KEY", "")
-    llm_base_url: str = os.getenv(
-        "GAUMINE_LLM_BASE_URL", "https://api.openai.com/v1"
-    )
-    llm_model: str = os.getenv("GAUMINE_LLM_MODEL", "gpt-4o-mini")
+    llm_base_url: str = os.getenv("GAUMINE_LLM_BASE_URL", DEFAULT_GEMINI_BASE_URL)
+    llm_model: str = os.getenv("GAUMINE_LLM_MODEL", DEFAULT_GEMINI_MODEL)
     use_mock_cad: bool = os.getenv("GAUMINE_MOCK_CAD", "0") == "1"
     always_on_top: bool = True
     drive_root: Path | None = field(default_factory=find_ai_gaumine_drive_dir)
     export_dir: str = os.getenv("GAUMINE_EXPORT_DIR", "")
+
+    def __post_init__(self) -> None:
+        saved = load_local_settings()
+        if not self.llm_api_key and saved.get("llm_api_key"):
+            self.llm_api_key = saved["llm_api_key"]
+        if saved.get("llm_base_url") and not os.getenv("GAUMINE_LLM_BASE_URL"):
+            self.llm_base_url = saved["llm_base_url"]
+        if saved.get("llm_model") and not os.getenv("GAUMINE_LLM_MODEL"):
+            self.llm_model = saved["llm_model"]
 
     def resolve_export_dir(self) -> Path:
         if self.export_dir.strip():

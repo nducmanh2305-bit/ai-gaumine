@@ -7,7 +7,7 @@ from tkinter import messagebox
 
 from app.agent_core import AgentExecutor, PlannedAction
 from app.cad_bridge.base import CadAdapter
-from app.config import AppConfig
+from app.config import AppConfig, save_local_settings
 from app.screen_context import capture_primary_screen
 
 
@@ -76,8 +76,49 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         append_log(res.message)
         refresh_state()
 
+    def open_ai_settings() -> None:
+        win = ctk.CTkToplevel(root)
+        win.title("Cài đặt AI (Lưu cục bộ trên máy)")
+        win.geometry("420x270")
+        win.attributes("-topmost", True)
+
+        ctk.CTkLabel(win, text="API Key (Gemini / OpenAI):", anchor="w").pack(
+            fill="x", padx=14, pady=(12, 2)
+        )
+        key_entry = ctk.CTkEntry(win, show="*")
+        key_entry.insert(0, config.llm_api_key)
+        key_entry.pack(fill="x", padx=14, pady=2)
+
+        ctk.CTkLabel(win, text="Base URL:", anchor="w").pack(
+            fill="x", padx=14, pady=(8, 2)
+        )
+        url_entry = ctk.CTkEntry(win)
+        url_entry.insert(0, config.llm_base_url)
+        url_entry.pack(fill="x", padx=14, pady=2)
+
+        ctk.CTkLabel(win, text="Model:", anchor="w").pack(
+            fill="x", padx=14, pady=(8, 2)
+        )
+        model_entry = ctk.CTkEntry(win)
+        model_entry.insert(0, config.llm_model)
+        model_entry.pack(fill="x", padx=14, pady=2)
+
+        def on_save() -> None:
+            config.llm_api_key = key_entry.get().strip()
+            config.llm_base_url = url_entry.get().strip()
+            config.llm_model = model_entry.get().strip()
+            path = save_local_settings(
+                config.llm_api_key, config.llm_base_url, config.llm_model
+            )
+            append_log(f"Đã lưu cấu hình AI cục bộ tại: {path}")
+            win.destroy()
+
+        ctk.CTkButton(win, text="Lưu cấu hình AI", command=on_save).pack(
+            fill="x", padx=14, pady=14
+        )
+
     ctk.CTkButton(
-        quick_frame, text="Đọc màn hình", command=on_capture_screen, width=110
+        quick_frame, text="Đọc màn hình", command=on_capture_screen, width=105
     ).pack(side="left", padx=4, pady=6)
     ctk.CTkButton(
         quick_frame,
@@ -87,15 +128,15 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     ).pack(side="left", padx=4, pady=6)
     ctk.CTkButton(
         quick_frame,
-        text="Đo dài Layer",
-        command=lambda: run_quick("sum_lengths_by_layer"),
-        width=100,
-    ).pack(side="left", padx=4, pady=6)
-    ctk.CTkButton(
-        quick_frame,
         text="Xuất CSV",
         command=lambda: run_quick("export_takeoff_csv"),
         width=90,
+    ).pack(side="left", padx=4, pady=6)
+    ctk.CTkButton(
+        quick_frame,
+        text="Cài đặt AI",
+        command=open_ai_settings,
+        width=95,
     ).pack(side="left", padx=4, pady=6)
 
     # --- Prompt Box ---
