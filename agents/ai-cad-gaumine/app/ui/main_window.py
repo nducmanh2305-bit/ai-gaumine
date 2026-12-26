@@ -314,7 +314,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     ).pack(side="left", padx=3, pady=6)
     ctk.CTkButton(
         quick_frame,
-        text="Bố trí ĐH",
+        text="Điều Hòa",
         command=open_hvac_dialog,
         width=85,
     ).pack(side="left", padx=3, pady=6)
