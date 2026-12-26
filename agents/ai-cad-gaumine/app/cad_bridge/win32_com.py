@@ -488,33 +488,70 @@ class Win32ComCadAdapter(CadAdapter):
             poly.Closed = True
 
             if kind == "outdoor":
-                # Quạt tản nhiệt tròn + cánh quạt chữ X dễ nhận diện Dàn nóng
-                r = min(hw, hh) * 0.72
-                blk.AddCircle(_to_variant_3d((0.0, 0.0)), r)
-                d = r * 0.7
-                blk.AddLine(_to_variant_3d((-d, -d)), _to_variant_3d((d, d)))
-                blk.AddLine(_to_variant_3d((-d, d)), _to_variant_3d((d, -d)))
-                blk.AddText("DN", _to_variant_3d((-hw + 20.0, hh - 70.0)), 50.0)
+                # Dàn nóng chi tiết: vỏ kép, lá tản nhiệt sau, chân đế, quạt + tâm trục, hộp van & mũi tên xả gió (-Y)
+                blk.AddLine(_to_variant_3d((-hw, hh * 0.72)), _to_variant_3d((hw, hh * 0.72)))
+                blk.AddLine(_to_variant_3d((-hw, hh * 0.56)), _to_variant_3d((hw, hh * 0.56)))
+                # Chân đế cao su 2 bên
+                for sx in (-hw * 0.72, hw * 0.42):
+                    feet = [
+                        (sx, -hh - 28.0),
+                        (sx + hw * 0.30, -hh - 28.0),
+                        (sx + hw * 0.30, -hh),
+                        (sx, -hh),
+                    ]
+                    fp = blk.AddLightWeightPolyline(_to_variant_2d_flat(feet))
+                    fp.Closed = True
+                # Hộp van gas bên phải
+                v_pts = [
+                    (hw * 0.72, -hh * 0.45),
+                    (hw, -hh * 0.45),
+                    (hw, hh * 0.25),
+                    (hw * 0.72, hh * 0.25),
+                ]
+                vp = blk.AddLightWeightPolyline(_to_variant_2d_flat(v_pts))
+                vp.Closed = True
+                # Quạt tròn + tâm trục + 4 cánh quạt
+                cx, cy = -hw * 0.10, -hh * 0.08
+                r = min(hw * 0.65, hh * 0.56)
+                blk.AddCircle(_to_variant_3d((cx, cy)), r)
+                blk.AddCircle(_to_variant_3d((cx, cy)), r * 0.22)
+                for ang in (35.0, 125.0, 215.0, 305.0):
+                    rad = math.radians(ang)
+                    blk.AddLine(
+                        _to_variant_3d((cx + math.cos(rad) * r * 0.22, cy + math.sin(rad) * r * 0.22)),
+                        _to_variant_3d((cx + math.cos(rad) * r * 0.95, cy + math.sin(rad) * r * 0.95)),
+                    )
+                # Lưới bảo vệ mặt trước & mũi tên xả gió nóng (-Y)
+                blk.AddLine(_to_variant_3d((-hw * 0.68, -hh * 0.85)), _to_variant_3d((hw * 0.48, -hh * 0.85)))
+                blk.AddLine(_to_variant_3d((cx, -hh)), _to_variant_3d((cx, -hh - 170.0)))
+                blk.AddLine(_to_variant_3d((cx - 45.0, -hh - 105.0)), _to_variant_3d((cx, -hh - 170.0)))
+                blk.AddLine(_to_variant_3d((cx + 45.0, -hh - 105.0)), _to_variant_3d((cx, -hh - 170.0)))
+                blk.AddText("DN", _to_variant_3d((-hw + 25.0, hh * 0.15)), 55.0)
             else:
-                # Khe gió + 3 mũi tên hướng thổi cho Dàn lạnh
-                blk.AddLine(
-                    _to_variant_3d((-hw * 0.85, -hh * 0.35)),
-                    _to_variant_3d((hw * 0.85, -hh * 0.35)),
-                )
-                for ax in (-hw * 0.5, 0.0, hw * 0.5):
-                    blk.AddLine(
-                        _to_variant_3d((ax, -hh * 0.55)),
-                        _to_variant_3d((ax, -hh - 140.0)),
-                    )
-                    blk.AddLine(
-                        _to_variant_3d((ax - 35.0, -hh - 85.0)),
-                        _to_variant_3d((ax, -hh - 140.0)),
-                    )
-                    blk.AddLine(
-                        _to_variant_3d((ax + 35.0, -hh - 85.0)),
-                        _to_variant_3d((ax, -hh - 140.0)),
-                    )
-                blk.AddText("DL", _to_variant_3d((-hw + 20.0, hh - 70.0)), 50.0)
+                # Dàn lạnh chi tiết: mặt nạ trước, lưới hồi gió trên, đèn báo, đầu chờ ống & 3 mũi tên thổi (-Y)
+                panel = [
+                    (-hw * 0.94, -hh * 0.82),
+                    (hw * 0.94, -hh * 0.82),
+                    (hw * 0.94, hh * 0.78),
+                    (-hw * 0.94, hh * 0.78),
+                ]
+                pp = blk.AddLightWeightPolyline(_to_variant_2d_flat(panel))
+                pp.Closed = True
+                # Lưới hồi gió & khe thổi đảo gió
+                blk.AddLine(_to_variant_3d((-hw * 0.88, hh * 0.46)), _to_variant_3d((hw * 0.88, hh * 0.46)))
+                blk.AddLine(_to_variant_3d((-hw * 0.88, hh * 0.24)), _to_variant_3d((hw * 0.88, hh * 0.24)))
+                blk.AddLine(_to_variant_3d((-hw * 0.86, -hh * 0.42)), _to_variant_3d((hw * 0.86, -hh * 0.42)))
+                blk.AddLine(_to_variant_3d((-hw * 0.86, -hh * 0.62)), _to_variant_3d((hw * 0.86, -hh * 0.62)))
+                # Đèn hiển thị góc phải & 2 đầu chờ ống góc sau trái
+                blk.AddCircle(_to_variant_3d((hw * 0.76, -hh * 0.15)), 18.0)
+                blk.AddCircle(_to_variant_3d((-hw * 0.82, hh * 0.62)), 14.0)
+                blk.AddCircle(_to_variant_3d((-hw * 0.72, hh * 0.62)), 14.0)
+                # 3 mũi tên hướng gió thổi ra phòng (-Y)
+                for ax in (-hw * 0.55, 0.0, hw * 0.55):
+                    blk.AddLine(_to_variant_3d((ax, -hh * 0.65)), _to_variant_3d((ax, -hh - 150.0)))
+                    blk.AddLine(_to_variant_3d((ax - 36.0, -hh - 92.0)), _to_variant_3d((ax, -hh - 150.0)))
+                    blk.AddLine(_to_variant_3d((ax + 36.0, -hh - 92.0)), _to_variant_3d((ax, -hh - 150.0)))
+                blk.AddText("DL", _to_variant_3d((-hw * 0.12, -hh * 0.20)), 55.0)
 
         rot_rad = math.radians(rotation_deg)
         ref = doc.ModelSpace.InsertBlock(
