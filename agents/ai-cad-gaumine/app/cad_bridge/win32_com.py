@@ -358,11 +358,24 @@ class Win32ComCadAdapter(CadAdapter):
             return None
         doc = self._doc()
         try:
-            # Bring AutoCAD prompt into focus and ask user to click a point
-            pt = doc.Utility.GetPoint(None, f"\n{prompt}: ")
-            return (float(pt[0]), float(pt[1]))
+            import ctypes
+
+            hwnd = int(self._acad.HWND)
+            ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            ctypes.windll.user32.SetForegroundWindow(hwnd)
         except Exception:  # noqa: BLE001
-            return None
+            pass
+
+        import time
+
+        for attempt in range(2):
+            try:
+                pt = doc.Utility.GetPoint(Prompt=f"\n{prompt}: ")
+                return (float(pt[0]), float(pt[1]))
+            except Exception:  # noqa: BLE001
+                if attempt == 0:
+                    time.sleep(0.3)
+        return None
 
     def insert_named_box_block(
         self,

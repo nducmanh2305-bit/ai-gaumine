@@ -289,13 +289,18 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                 f"Mời bạn sang AutoCAD click lần lượt 3 điểm cho {unit_code} "
                 "(1. Dàn lạnh -> 2. Dàn nóng -> 3. Thoát nước ngưng)..."
             )
-            root.update_idletasks()
-            res = executor.execute_action(
-                PlannedAction(
-                    tool="design_split_ac_1_to_1",
-                    args={"unit_code": unit_code, "model_name": model_name, "btu": btu},
+            root.iconify()
+            root.update()
+            try:
+                res = executor.execute_action(
+                    PlannedAction(
+                        tool="design_split_ac_1_to_1",
+                        args={"unit_code": unit_code, "model_name": model_name, "btu": btu},
+                    )
                 )
-            )
+            finally:
+                root.deiconify()
+                root.lift()
             append_log(res.message)
             refresh_state()
 
