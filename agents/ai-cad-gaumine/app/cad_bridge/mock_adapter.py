@@ -71,6 +71,10 @@ class MockCadAdapter(CadAdapter):
             data={"drawing_name": self._drawing_name},
         )
 
+    def disconnect(self) -> ActionResult:
+        self._connected = False
+        return ActionResult(ok=True, message="Đã ngắt kết nối AutoCAD giả lập.")
+
     def is_connected(self) -> bool:
         return self._connected
 

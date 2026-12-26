@@ -57,6 +57,10 @@ class CadAdapter(ABC):
         """Attach to a running AutoCAD instance."""
 
     @abstractmethod
+    def disconnect(self) -> ActionResult:
+        """Detach from the current AutoCAD instance."""
+
+    @abstractmethod
     def is_connected(self) -> bool:
         """Return True if an active AutoCAD document is available."""
 

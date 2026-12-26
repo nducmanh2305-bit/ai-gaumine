@@ -61,6 +61,10 @@ class Win32ComCadAdapter(CadAdapter):
                 ),
             )
 
+    def disconnect(self) -> ActionResult:
+        self._acad = None
+        return ActionResult(ok=True, message="Đã ngắt kết nối khỏi AutoCAD.")
+
     def _doc(self) -> Any:
         if self._acad is None:
             raise RuntimeError("Chưa kết nối AutoCAD.")

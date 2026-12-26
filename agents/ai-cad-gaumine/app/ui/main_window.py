@@ -89,18 +89,42 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
             status_var.set(
                 f"Đã nối: {state.drawing_name} | Layer: {state.active_layer} | Chọn: {state.selection_count}"
             )
+            connect_btn.configure(text="Làm mới CAD")
+            disconnect_btn.configure(state="normal")
         else:
             status_var.set("Chưa kết nối AutoCAD")
+            connect_btn.configure(text="Kết nối AutoCAD đang mở")
+            disconnect_btn.configure(state="disabled")
 
     def on_connect() -> None:
         res = cad.connect()
         append_log(res.message)
         refresh_state()
 
+    def on_disconnect() -> None:
+        res = cad.disconnect()
+        append_log(res.message)
+        refresh_state()
+
+    conn_frame = ctk.CTkFrame(root, fg_color="transparent")
+    conn_frame.pack(fill="x", padx=12, pady=4)
+
     connect_btn = ctk.CTkButton(
-        root, text="Kết nối AutoCAD đang mở", command=on_connect, height=34
+        conn_frame, text="Kết nối AutoCAD đang mở", command=on_connect, height=34
     )
-    connect_btn.pack(fill="x", padx=12, pady=4)
+    connect_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
+
+    disconnect_btn = ctk.CTkButton(
+        conn_frame,
+        text="Ngắt kết nối",
+        command=on_disconnect,
+        width=110,
+        height=34,
+        fg_color="#8b2635",
+        hover_color="#a83244",
+        state="disabled",
+    )
+    disconnect_btn.pack(side="right")
 
     # --- Quick Actions & Screen Capture ---
     quick_frame = ctk.CTkFrame(root)

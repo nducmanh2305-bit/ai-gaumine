@@ -15,6 +15,10 @@ class TestMockCadAdapter(unittest.TestCase):
         self.assertFalse(self.cad.is_connected())
         res = self.cad.ensure_layer("NOI_THAT")
         self.assertFalse(res.ok)
+        self.cad.connect()
+        self.assertTrue(self.cad.is_connected())
+        self.assertTrue(self.cad.disconnect().ok)
+        self.assertFalse(self.cad.is_connected())
 
     def test_connect_and_draw_basic_entities(self) -> None:
         self.assertTrue(self.cad.connect().ok)
