@@ -37,10 +37,13 @@ class TestAgentExecutor(unittest.TestCase):
         self.assertTrue(all(r.ok for r in results))
 
         csv_path = Path(self.tmp_dir.name) / "takeoff_report.csv"
+        json_path = Path(self.tmp_dir.name) / "AI_GAUMINE_CAD_LATEST.json"
         self.assertTrue(csv_path.exists())
+        self.assertTrue(json_path.exists())
         content = csv_path.read_text(encoding="utf-8-sig")
         self.assertIn("CUA_GO_900", content)
         self.assertIn("A-WALL", content)
+        self.assertIn("AI_CAD_GAUMINE", json_path.read_text(encoding="utf-8"))
 
     def test_mutating_batch_tool_requires_confirmation(self) -> None:
         action = PlannedAction(

@@ -145,5 +145,12 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         log_box.insert("end", msg + "\n\n")
         log_box.see("end")
 
-    append_log("AI CAD Gaumine đã sẵn sàng. Bấm 'Kết nối AutoCAD đang mở' để bắt đầu.")
+    drive_msg = (
+        f"Drive: Đã liên kết tới {config.resolve_export_dir()}"
+        if config.drive_root is not None
+        else f"Drive: Chưa thấy thư mục AI_GAUMINE (lưu tạm tại '{config.resolve_export_dir()}')"
+    )
+    append_log(
+        f"AI CAD Gaumine đã sẵn sàng.\n{drive_msg}\nBấm 'Kết nối AutoCAD đang mở' để bắt đầu."
+    )
     root.mainloop()

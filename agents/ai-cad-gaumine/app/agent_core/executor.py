@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import csv
+import json
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -156,10 +158,12 @@ class AgentExecutor:
     def _export_takeoff_csv(self, filename: str) -> ActionResult:
         if not self._cad.is_connected():
             return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
-        export_dir = Path(self._config.export_dir)
+        export_dir = self._config.resolve_export_dir()
         export_dir.mkdir(parents=True, exist_ok=True)
         out_path = export_dir / Path(filename).name
+        json_path = export_dir / "AI_GAUMINE_CAD_LATEST.json"
 
+        state = self._cad.get_drawing_state()
         blocks = self._cad.count_blocks()
         lengths = self._cad.sum_lengths_by_layer()
 
@@ -181,8 +185,33 @@ class AgentExecutor:
                     ]
                 )
 
+        payload = {
+            "source": "AI_CAD_GAUMINE",
+            "drawing_name": state.drawing_name,
+            "active_layer": state.active_layer,
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "blocks": [{"name": b.name, "count": b.count} for b in blocks],
+            "lengths_by_layer": [
+                {
+                    "layer": s.layer,
+                    "entity_count": s.entity_count,
+                    "total_length_mm": s.total_length,
+                    "total_length_m": round(s.total_length / 1000.0, 2),
+                }
+                for s in lengths
+            ],
+        }
+        json_path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
+        drive_note = (
+            " (đồng bộ Google Drive AI_GAUMINE)"
+            if self._config.drive_root is not None and not self._config.export_dir.strip()
+            else ""
+        )
         return ActionResult(
             ok=True,
-            message=f"Đã xuất bảng bóc tách ra '{out_path}'.",
-            data={"path": str(out_path)},
+            message=f"Đã xuất CSV & JSON{drive_note}:\n- {out_path}\n- {json_path}",
+            data={"path": str(out_path), "json_path": str(json_path)},
         )
