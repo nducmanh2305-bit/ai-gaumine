@@ -154,7 +154,12 @@ class MockCadAdapter(CadAdapter):
         )
 
     def add_polyline(
-        self, points: list[Point2D], closed: bool = False, layer: str | None = None
+        self,
+        points: list[Point2D],
+        closed: bool = False,
+        layer: str | None = None,
+        constant_width: float | None = None,
+        linetype: str | None = None,
     ) -> ActionResult:
         if not self._connected:
             return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
@@ -165,7 +170,12 @@ class MockCadAdapter(CadAdapter):
             _MockEntity(
                 kind="Polyline",
                 layer=target,
-                payload={"points": list(points), "closed": closed},
+                payload={
+                    "points": list(points),
+                    "closed": closed,
+                    "constant_width": constant_width,
+                    "linetype": linetype,
+                },
             )
         )
         return ActionResult(

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from app.cad_bridge.base import CadAdapter, Point2D
+from app.cad_bridge.base import ActionResult, CadAdapter, Point2D
 
 
 HVAC_LAYERS: tuple[tuple[str, int], ...] = (
@@ -171,23 +171,41 @@ def draw_split_ac_1_to_1(
         layer="ME-AC-OUTDOOR",
     )
 
-    # 2. Route copper refrigerant pipe (custom polyline or orthogonal fallback)
+    # 2. Route copper refrigerant pipe (thick green line for construction clarity)
     gas_pts = (
         gas_path
         if gas_path and len(gas_path) >= 2
         else route_orthogonal(indoor_pos, outdoor_pos, horizontal_first=True)
     )
-    cad.add_polyline(gas_pts, closed=False, layer="ME-AC-PIPE-GAS")
+    cad.add_polyline(
+        gas_pts, closed=False, layer="ME-AC-PIPE-GAS", constant_width=25.0
+    )
     gas_m = round(polyline_length(gas_pts) / 1000.0, 2)
 
-    # 3. Route condensate drain pipe (custom polyline or orthogonal fallback) + end marker
+    # 3. Route condensate drain pipe (dashed blue line + slope arrow + end marker)
     drain_pts = (
         drain_path
         if drain_path and len(drain_path) >= 2
         else route_orthogonal(indoor_pos, drain_pos, horizontal_first=False)
     )
-    cad.add_polyline(drain_pts, closed=False, layer="ME-AC-PIPE-DRAIN")
-    cad.add_circle(drain_pts[-1], 60.0, layer="ME-AC-PIPE-DRAIN")
+    cad.add_polyline(
+        drain_pts, closed=False, layer="ME-AC-PIPE-DRAIN", linetype="DASHED"
+    )
+    p_end = drain_pts[-1]
+    p_prev = drain_pts[-2]
+    dx, dy = p_end[0] - p_prev[0], p_end[1] - p_prev[1]
+    seg_len = (dx * dx + dy * dy) ** 0.5
+    if seg_len > 1e-6:
+        ux, uy = dx / seg_len, dy / seg_len
+        px, py = -uy, ux
+        arr = 120.0
+        wing = 55.0
+        tip = p_end
+        b1 = (tip[0] - ux * arr + px * wing, tip[1] - uy * arr + py * wing)
+        b2 = (tip[0] - ux * arr - px * wing, tip[1] - uy * arr - py * wing)
+        cad.add_line(tip, b1, layer="ME-AC-PIPE-DRAIN")
+        cad.add_line(tip, b2, layer="ME-AC-PIPE-DRAIN")
+    cad.add_circle(p_end, 60.0, layer="ME-AC-PIPE-DRAIN")
     drain_m = round(polyline_length(drain_pts) / 1000.0, 2)
 
     # 4. Add non-overlapping construction tags & specifications
@@ -319,3 +337,97 @@ def export_hvac_takeoff(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     return str(csv_path), str(json_path)
+
+
+def draw_hvac_table(
+    cad: CadAdapter,
+    origin: Point2D,
+    items: list[tuple[AcUnitSpec, AcDrawResult]],
+) -> ActionResult:
+    """Draw a clean construction-ready HVAC schedule table in AutoCAD ModelSpace."""
+    if not cad.is_connected():
+        return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+    if not items:
+        return ActionResult(ok=False, message="Chưa có cụm điều hòa nào để lập bảng.")
+
+    ensure_hvac_layers(cad)
+    col_widths = [950.0, 1750.0, 900.0, 1100.0, 850.0, 950.0, 850.0]
+    total_w = sum(col_widths)
+    row_h = 360.0
+    headers = ["Ma may", "Model", "BTU", "Ong dong", "Dai (m)", "Ngung", "Dai (m)"]
+
+    rows: list[list[str]] = [headers]
+    total_gas = 0.0
+    total_drain = 0.0
+    for spec, res in items:
+        preset = find_model_spec(spec.model_name, spec.btu)
+        total_gas += res.gas_pipe_length_m
+        total_drain += res.drain_pipe_length_m
+        rows.append(
+            [
+                spec.unit_code,
+                spec.model_name,
+                str(spec.btu),
+                preset.copper_pipe,
+                f"{res.gas_pipe_length_m:.2f}",
+                preset.drain_pipe,
+                f"{res.drain_pipe_length_m:.2f}",
+            ]
+        )
+    rows.append(
+        [
+            "TONG",
+            f"{len(items)} cum",
+            "-",
+            "-",
+            f"{total_gas:.2f}",
+            "-",
+            f"{total_drain:.2f}",
+        ]
+    )
+
+    x0, y0 = origin
+    # Title banner above table
+    title_h = 420.0
+    cad.add_rectangle((x0, y0), total_w, title_h, layer="ME-AC-TEXT")
+    cad.add_text(
+        "BANG THONG KE DIEU HOA (AI CAD GAUMINE)",
+        (x0 + 120.0, y0 + 140.0),
+        height=140.0,
+        layer="ME-AC-TEXT",
+    )
+
+    num_rows = len(rows)
+    table_top = y0
+    table_bottom = table_top - num_rows * row_h
+
+    # Horizontal grid lines
+    for r in range(num_rows + 1):
+        ry = table_top - r * row_h
+        cad.add_line((x0, ry), (x0 + total_w, ry), layer="ME-AC-TEXT")
+
+    # Vertical grid lines
+    cx = x0
+    cad.add_line((cx, table_top), (cx, table_bottom), layer="ME-AC-TEXT")
+    for w in col_widths:
+        cx += w
+        cad.add_line((cx, table_top), (cx, table_bottom), layer="ME-AC-TEXT")
+
+    # Cell texts
+    for r_idx, row in enumerate(rows):
+        cy = table_top - (r_idx + 1) * row_h + 115.0
+        cx = x0
+        for c_idx, cell in enumerate(row):
+            cad.add_text(
+                cell,
+                (cx + 60.0, cy),
+                height=105.0,
+                layer="ME-AC-TEXT",
+            )
+            cx += col_widths[c_idx]
+
+    return ActionResult(
+        ok=True,
+        message=f"Đã chèn Bảng thống kê Điều Hòa ({len(items)} cụm) tại {origin}.",
+    )
+

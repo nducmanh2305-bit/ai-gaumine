@@ -80,6 +80,40 @@ class TestHvacLayout(unittest.TestCase):
             self.assertTrue(Path(json_p).exists())
             self.assertIn("AC02-12K", Path(csv_p).read_text(encoding="utf-8-sig"))
 
+    def test_pipe_styling_and_schedule_table(self) -> None:
+        from app.hvac_designer import draw_hvac_table
+
+        cad = MockCadAdapter()
+        cad.connect()
+        spec = AcUnitSpec(unit_code="AC01-9K", model_name="DAIKIN_FTKB25YVMV", btu=9000)
+        res = draw_split_ac_1_to_1(
+            cad=cad,
+            spec=spec,
+            indoor_pos=(0.0, 0.0),
+            outdoor_pos=(3000.0, 0.0),
+            drain_pos=(0.0, -1500.0),
+        )
+        gas_polys = [
+            e for e in cad._entities
+            if e.kind == "Polyline" and e.layer == "ME-AC-PIPE-GAS"
+        ]
+        drain_polys = [
+            e for e in cad._entities
+            if e.kind == "Polyline" and e.layer == "ME-AC-PIPE-DRAIN"
+        ]
+        self.assertEqual(gas_polys[0].payload.get("constant_width"), 25.0)
+        self.assertEqual(drain_polys[0].payload.get("linetype"), "DASHED")
+
+        tbl = draw_hvac_table(cad, (10000.0, 5000.0), [(spec, res)])
+        self.assertTrue(tbl.ok)
+        texts = [
+            e.payload.get("text")
+            for e in cad._entities
+            if e.kind == "Text" and e.layer == "ME-AC-TEXT"
+        ]
+        self.assertIn("BANG THONG KE DIEU HOA (AI CAD GAUMINE)", texts)
+        self.assertIn("TONG", texts)
+
 
 if __name__ == "__main__":
     unittest.main()

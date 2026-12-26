@@ -150,7 +150,12 @@ class Win32ComCadAdapter(CadAdapter):
         return ActionResult(ok=True, message=f"Đã vẽ Line {start} -> {end}.")
 
     def add_polyline(
-        self, points: list[Point2D], closed: bool = False, layer: str | None = None
+        self,
+        points: list[Point2D],
+        closed: bool = False,
+        layer: str | None = None,
+        constant_width: float | None = None,
+        linetype: str | None = None,
     ) -> ActionResult:
         if not self.is_connected():
             return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
@@ -162,6 +167,20 @@ class Win32ComCadAdapter(CadAdapter):
         if layer:
             doc.Layers.Add(layer)
             ent.Layer = layer
+        if constant_width is not None:
+            try:
+                ent.ConstantWidth = float(constant_width)
+            except Exception:  # noqa: BLE001
+                pass
+        if linetype:
+            try:
+                try:
+                    doc.Linetypes.Item(linetype)
+                except Exception:  # noqa: BLE001
+                    doc.Linetypes.Load(linetype, "acad.lin")
+                ent.Linetype = linetype
+            except Exception:  # noqa: BLE001
+                pass
         return ActionResult(
             ok=True,
             message=f"Đã vẽ Polyline ({len(points)} đỉnh, closed={closed}).",

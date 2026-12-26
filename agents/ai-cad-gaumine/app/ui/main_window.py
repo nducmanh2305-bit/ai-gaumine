@@ -281,6 +281,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         from app.hvac_designer import (
             AC_CATALOG,
             AcUnitSpec,
+            draw_hvac_table,
             draw_split_ac_1_to_1,
             export_hvac_takeoff,
             find_model_spec,
@@ -484,23 +485,122 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                 " (do bạn bấm Esc hoặc AutoCAD đang kẹt lệnh dở). "
                 "Hãy nhấn Esc trong AutoCAD rồi thử lại."
             )
+            def prompt_next_unit(
+                next_idx: int,
+                cur_btu: int,
+                cur_model: str,
+                cur_code: str,
+                cur_in_sz: tuple[float, float],
+                cur_out_sz: tuple[float, float],
+            ) -> tuple[bool, int, str, str, tuple[float, float], tuple[float, float]]:
+                state: dict[str, object] = {
+                    "go": True,
+                    "btu": cur_btu,
+                    "model": cur_model,
+                    "code": increment_code(cur_code, 1),
+                    "in_sz": cur_in_sz,
+                    "out_sz": cur_out_sz,
+                }
+                dlg = ctk.CTkToplevel(root)
+                dlg.title(f"Máy tiếp theo ({next_idx + 1}/{batch_count})")
+                dlg.geometry("360x260")
+                dlg.attributes("-topmost", True)
+                dlg.grab_set()
+
+                n_btu = tk.StringVar(value=str(cur_btu))
+                n_model = ctk.StringVar(value=cur_model)
+                n_code = tk.StringVar(value=str(state["code"]))
+
+                ctk.CTkLabel(
+                    dlg,
+                    text=f"Chuẩn bị vẽ máy {next_idx + 1}/{batch_count} — đổi nhanh nếu khác phòng:",
+                    anchor="w",
+                    wraplength=330,
+                ).pack(fill="x", padx=14, pady=(12, 6))
+
+                m_menu = ctk.CTkOptionMenu(
+                    dlg,
+                    values=[m.model_name for m in get_models_for_btu(cur_btu)],
+                    variable=n_model,
+                )
+
+                def on_n_btu(val: str) -> None:
+                    b = int(val)
+                    ms = get_models_for_btu(b)
+                    m_menu.configure(values=[m.model_name for m in ms])
+                    n_model.set(ms[0].model_name)
+                    n_code.set(format_code_with_btu(n_code.get().strip(), b))
+
+                ctk.CTkOptionMenu(
+                    dlg,
+                    values=["9000", "12000", "18000", "24000"],
+                    variable=n_btu,
+                    command=on_n_btu,
+                ).pack(fill="x", padx=14, pady=4)
+                m_menu.pack(fill="x", padx=14, pady=4)
+                ctk.CTkEntry(dlg, textvariable=n_code).pack(fill="x", padx=14, pady=4)
+
+                def on_next() -> None:
+                    b = int(n_btu.get())
+                    m = n_model.get().strip() or get_models_for_btu(b)[0].model_name
+                    sp = find_model_spec(m, b)
+                    state.update(
+                        {
+                            "go": True,
+                            "btu": b,
+                            "model": m,
+                            "code": n_code.get().strip() or str(state["code"]),
+                            "in_sz": sp.indoor_size,
+                            "out_sz": sp.outdoor_size,
+                        }
+                    )
+                    dlg.destroy()
+
+                def on_stop() -> None:
+                    state["go"] = False
+                    dlg.destroy()
+
+                row_b = ctk.CTkFrame(dlg, fg_color="transparent")
+                row_b.pack(fill="x", padx=14, pady=(12, 8))
+                ctk.CTkButton(
+                    row_b, text="Dừng & Xuất bảng", command=on_stop, fg_color="#64748b", width=140
+                ).pack(side="left")
+                ctk.CTkButton(row_b, text="Vẽ máy tiếp", command=on_next, width=170).pack(
+                    side="right"
+                )
+                dlg.protocol("WM_DELETE_WINDOW", on_stop)
+                dlg.wait_window()
+                return (
+                    bool(state["go"]),
+                    int(state["btu"]),  # type: ignore[arg-type]
+                    str(state["model"]),
+                    str(state["code"]),
+                    state["in_sz"],  # type: ignore[return-value]
+                    state["out_sz"],  # type: ignore[return-value]
+                )
+
             drawn_items = []
+            cur_btu = btu
+            cur_model = model_name
+            cur_code = base_code
+            cur_in_sz = in_sz
+            cur_out_sz = out_sz
             try:
                 for idx in range(batch_count):
-                    unit_code = increment_code(base_code, idx)
+                    unit_code = cur_code
                     tag = f"Máy {idx + 1}/{batch_count} ({unit_code})"
 
-                    hud_var.set(f"{tag} — BƯỚC 1/5: Click vị trí DÀN LẠNH")
+                    hud_var.set(f"{tag} — BƯỚC 1/6: Click vị trí DÀN LẠNH")
                     hud.update()
-                    p_in = cad.pick_point(f"[{unit_code} 1/5] Click vi tri DAN LANH")
+                    p_in = cad.pick_point(f"[{unit_code} 1/6] Click vi tri DAN LANH")
                     if p_in is None:
                         append_log(f"{unit_code}: Chưa lấy được điểm Dàn lạnh" + retry_hint)
                         break
 
-                    hud_var.set(f"{tag} — BƯỚC 2/5: Kéo chuột & click HƯỚNG GIÓ THỔI RA")
+                    hud_var.set(f"{tag} — BƯỚC 2/6: Kéo chuột & click HƯỚNG GIÓ THỔI RA (DL)")
                     hud.update()
                     p_in_dir = cad.pick_point(
-                        f"[{unit_code} 2/5] Click HUONG GIO THOI RA", base_point=p_in
+                        f"[{unit_code} 2/6] Click HUONG GIO THOI RA", base_point=p_in
                     )
                     in_rot = (
                         rotation_from_direction(p_in, p_in_dir)
@@ -508,40 +608,51 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                         else 0.0
                     )
 
-                    hud_var.set(f"{tag} — BƯỚC 3/5: Click vị trí DÀN NÓNG")
+                    hud_var.set(f"{tag} — BƯỚC 3/6: Click vị trí DÀN NÓNG")
                     hud.update()
-                    p_out = cad.pick_point(f"[{unit_code} 3/5] Click vi tri DAN NONG")
+                    p_out = cad.pick_point(f"[{unit_code} 3/6] Click vi tri DAN NONG")
                     if p_out is None:
                         append_log(f"{unit_code}: Chưa lấy được điểm Dàn nóng" + retry_hint)
                         break
 
+                    hud_var.set(f"{tag} — BƯỚC 4/6: Kéo chuột & click HƯỚNG QUẠT DÀN NÓNG (DN)")
+                    hud.update()
+                    p_out_dir = cad.pick_point(
+                        f"[{unit_code} 4/6] Click HUONG QUAT DAN NONG", base_point=p_out
+                    )
+                    out_rot = (
+                        rotation_from_direction(p_out, p_out_dir)
+                        if p_out_dir is not None
+                        else in_rot
+                    )
+
                     hud_var.set(
-                        f"{tag} — BƯỚC 4/5: Click bẻ góc ỐNG ĐỒNG (Enter = xong / nối thẳng)"
+                        f"{tag} — BƯỚC 5/6: Click bẻ góc ỐNG ĐỒNG (Enter = xong / nối thẳng)"
                     )
                     hud.update()
                     gas_pts = cad.pick_polyline_points(
-                        f"[{unit_code} 4/5] Tuyen ONG DONG", p_in
+                        f"[{unit_code} 5/6] Tuyen ONG DONG", p_in
                     )
                     gas_path = gas_pts if len(gas_pts) >= 2 else None
 
                     hud_var.set(
-                        f"{tag} — BƯỚC 5/5: Click bẻ góc ỐNG NGƯNG (Enter = xong)"
+                        f"{tag} — BƯỚC 6/6: Click bẻ góc ỐNG NGƯNG (Enter = xong)"
                     )
                     hud.update()
                     drain_pts = cad.pick_polyline_points(
-                        f"[{unit_code} 5/5] Tuyen THOAT NGUNG", p_in
+                        f"[{unit_code} 6/6] Tuyen THOAT NGUNG", p_in
                     )
                     drain_path = drain_pts if len(drain_pts) >= 2 else None
                     p_drain = drain_pts[-1] if len(drain_pts) >= 2 else p_out
 
                     spec = AcUnitSpec(
                         unit_code=unit_code,
-                        model_name=model_name,
-                        btu=btu,
-                        indoor_size=in_sz,
-                        outdoor_size=out_sz,
+                        model_name=cur_model,
+                        btu=cur_btu,
+                        indoor_size=cur_in_sz,
+                        outdoor_size=cur_out_sz,
                         indoor_rotation=in_rot,
-                        outdoor_rotation=in_rot,
+                        outdoor_rotation=out_rot,
                     )
                     res = draw_split_ac_1_to_1(
                         cad,
@@ -556,7 +667,24 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                     if res.ok:
                         drawn_items.append((spec, res))
 
+                    if idx + 1 < batch_count:
+                        go_next, cur_btu, cur_model, cur_code, cur_in_sz, cur_out_sz = (
+                            prompt_next_unit(
+                                idx + 1, cur_btu, cur_model, cur_code, cur_in_sz, cur_out_sz
+                            )
+                        )
+                        if not go_next:
+                            break
+
                 if drawn_items:
+                    hud_var.set(
+                        "XONG — Click 1 điểm trên bản vẽ để đặt BẢNG THỐNG KÊ (Esc = bỏ qua)"
+                    )
+                    hud.update()
+                    p_tbl = cad.pick_point("Click vi tri dat BANG THONG KE (Esc de bo qua)")
+                    if p_tbl is not None:
+                        tbl_res = draw_hvac_table(cad, p_tbl, drawn_items)
+                        append_log(tbl_res.message)
                     csv_p, json_p = export_hvac_takeoff(
                         drawn_items, config.resolve_export_dir()
                     )
