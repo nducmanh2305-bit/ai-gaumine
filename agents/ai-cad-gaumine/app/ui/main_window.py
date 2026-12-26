@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+import threading
 import tkinter as tk
+from pathlib import Path
 from tkinter import messagebox
 
 from app.agent_core import AgentExecutor, PlannedAction
 from app.cad_bridge.base import CadAdapter
 from app.config import AppConfig, save_local_settings
 from app.screen_context import capture_primary_screen
+from app.updater import update_from_github
 
 
 def launch_app(cad: CadAdapter, config: AppConfig) -> None:
@@ -41,6 +46,35 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         top_frame, text="Ghim", variable=topmost_var, command=toggle_topmost, width=60
     )
     topmost_sw.pack(side="right", padx=6)
+
+    def on_update_app() -> None:
+        update_btn.configure(state="disabled", text="Đang tải...")
+        append_log("Đang tải bản cập nhật mới nhất từ GitHub...")
+
+        def worker() -> None:
+            res = update_from_github()
+
+            def finish() -> None:
+                update_btn.configure(state="normal", text="Cập nhật")
+                append_log(res.message)
+                if res.ok and messagebox.askyesno(
+                    "Cập nhật hoàn tất",
+                    f"{res.message}\n\nKhởi động lại AI CAD Gaumine ngay để áp dụng?",
+                ):
+                    app_dir = str(Path(__file__).resolve().parent.parent.parent)
+                    subprocess.Popen(
+                        [sys.executable, "-m", "app.main"], cwd=app_dir
+                    )
+                    root.destroy()
+
+            root.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    update_btn = ctk.CTkButton(
+        top_frame, text="Cập nhật", command=on_update_app, width=80, height=28
+    )
+    update_btn.pack(side="right", padx=(4, 2), pady=4)
 
     def refresh_state() -> None:
         state = cad.get_drawing_state()
