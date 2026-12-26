@@ -28,3 +28,18 @@ python -m app.main
 ```powershell
 python -m unittest discover -s tests -v
 ```
+
+## 5. Dùng làm MCP Server (nối trực tiếp AutoCAD với Antigravity / Claude / Cursor)
+Cấu hình MCP Client trên Windows (dùng `python.exe` trong `.venv` của thư mục `agents\ai-cad-gaumine`):
+```json
+{
+  "mcpServers": {
+    "ai-cad-gaumine": {
+      "command": "D:\\ai-gaumine\\ai-gaumine-agent-ai-cad-gaumine\\agents\\ai-cad-gaumine\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "app.mcp_server"],
+      "cwd": "D:\\ai-gaumine\\ai-gaumine-agent-ai-cad-gaumine\\agents\\ai-cad-gaumine"
+    }
+  }
+}
+```
+
