@@ -1,0 +1,193 @@
+"""LLM & Vision planner client with offline Vietnamese rule-based fallback."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from app.cad_bridge.base import DrawingState
+from app.config import AppConfig
+
+from .tools import TOOL_DEFINITIONS
+
+
+SYSTEM_PROMPT = """Bạn là AI CAD Gaumine (Agent: Triển khai kỹ thuật) cho Kiến trúc, Nội thất và MEP.
+Nhiệm vụ của bạn là đọc ngữ cảnh bản vẽ AutoCAD, ảnh màn hình (nếu có) và yêu cầu của người dùng,
+sau đó trả về JSON thuần túy theo cấu trúc:
+{
+  "reasoning": "Giải thích ngắn gọn bằng tiếng Việt bạn hiểu yêu cầu gì",
+  "actions": [
+    {"tool": "<tên_tool>", "args": { ... }}
+  ]
+}
+Các tool hợp lệ:
+""" + json.dumps(TOOL_DEFINITIONS, ensure_ascii=False, indent=2)
+
+
+@dataclass
+class PlannerOutput:
+    reasoning: str
+    actions: list[dict[str, Any]]
+    used_fallback: bool = False
+
+
+class LLMClient:
+    """Calls OpenAI-compatible Vision API or falls back to local deterministic parsing."""
+
+    def __init__(self, config: AppConfig) -> None:
+        self._config = config
+
+    def plan(
+        self,
+        user_prompt: str,
+        drawing_state: DrawingState,
+        screenshot_b64: str | None = None,
+    ) -> PlannerOutput:
+        if not self._config.llm_api_key.strip():
+            return self._offline_fallback(user_prompt)
+
+        try:
+            import httpx  # type: ignore[import-untyped]
+
+            state_summary = {
+                "connected": drawing_state.connected,
+                "drawing_name": drawing_state.drawing_name,
+                "active_layer": drawing_state.active_layer,
+                "layers": [l.name for l in drawing_state.layers],
+                "block_names": drawing_state.block_names,
+                "modelspace_count": drawing_state.modelspace_count,
+                "selection_count": drawing_state.selection_count,
+            }
+            user_content: list[dict[str, Any]] = [
+                {
+                    "type": "text",
+                    "text": (
+                        f"Trạng thái AutoCAD hiện tại:\n{json.dumps(state_summary, ensure_ascii=False)}\n\n"
+                        f"Yêu cầu của người dùng:\n{user_prompt}"
+                    ),
+                }
+            ]
+            if screenshot_b64:
+                user_content.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{screenshot_b64}"},
+                    }
+                )
+
+            payload = {
+                "model": self._config.llm_model,
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": user_content},
+                ],
+                "temperature": 0.1,
+                "response_format": {"type": "json_object"},
+            }
+            headers = {
+                "Authorization": f"Bearer {self._config.llm_api_key}",
+                "Content-Type": "application/json",
+            }
+            url = f"{self._config.llm_base_url.rstrip('/')}/chat/completions"
+            resp = httpx.post(url, headers=headers, json=payload, timeout=45.0)
+            resp.raise_for_status()
+            content = resp.json()["choices"][0]["message"]["content"]
+            parsed = json.loads(content)
+            return PlannerOutput(
+                reasoning=str(parsed.get("reasoning", "")),
+                actions=list(parsed.get("actions", [])),
+                used_fallback=False,
+            )
+        except Exception as exc:  # noqa: BLE001
+            fallback = self._offline_fallback(user_prompt)
+            fallback.reasoning = (
+                f"[Lỗi gọi LLM: {exc} — chuyển sang bộ phân tích cục bộ] "
+                + fallback.reasoning
+            )
+            return fallback
+
+    @staticmethod
+    def _offline_fallback(user_prompt: str) -> PlannerOutput:
+        """Deterministic parser for common Vietnamese CAD commands without an API key."""
+        text = user_prompt.strip()
+        lower = text.lower()
+        actions: list[dict[str, Any]] = []
+
+        # 1. Create layer: "tạo layer NOI_THAT" or "layer TUONG"
+        layer_match = re.search(
+            r"(?:tạo|thêm|chuyển sang)\s+layer\s+([A-Za-z0-9_\-]+)", text, re.IGNORECASE
+        )
+        if layer_match:
+            layer_name = layer_match.group(1)
+            actions.append(
+                {
+                    "tool": "ensure_layer",
+                    "args": {"name": layer_name, "color_index": 3, "set_active": True},
+                }
+            )
+
+        # 2. Draw rectangle: "vẽ hình chữ nhật 2400x600" or "hcn 1200 x 800"
+        rect_match = re.search(
+            r"(?:hình chữ nhật|hcn|chữ nhật|rect(?:angle)?)\s*(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)",
+            lower,
+        )
+        if rect_match:
+            w = float(rect_match.group(1))
+            h = float(rect_match.group(2))
+            actions.append(
+                {
+                    "tool": "add_rectangle",
+                    "args": {"corner1": [0.0, 0.0], "width": w, "height": h},
+                }
+            )
+
+        # 3. Draw circle: "vẽ đường tròn R=300" or "circle 500"
+        circle_match = re.search(
+            r"(?:đường tròn|hình tròn|circle)\s*(?:r\s*=\s*|bán kính\s*)?(\d+(?:\.\d+)?)",
+            lower,
+        )
+        if circle_match:
+            r = float(circle_match.group(1))
+            actions.append(
+                {
+                    "tool": "add_circle",
+                    "args": {"center": [0.0, 0.0], "radius": r},
+                }
+            )
+
+        # 4. Count blocks
+        if "đếm" in lower and "block" in lower:
+            actions.append({"tool": "count_blocks", "args": {"block_name_filter": None}})
+
+        # 5. Sum lengths
+        if any(k in lower for k in ("tổng chiều dài", "đo chiều dài", "thống kê dài")):
+            actions.append(
+                {"tool": "sum_lengths_by_layer", "args": {"layer_filter": None}}
+            )
+
+        # 6. Export CSV
+        if any(k in lower for k in ("xuất csv", "xuất excel", "bóc tách")):
+            actions.append(
+                {
+                    "tool": "export_takeoff_csv",
+                    "args": {"filename": "takeoff_report.csv"},
+                }
+            )
+
+        if not actions:
+            return PlannerOutput(
+                reasoning=(
+                    "Chưa có API Key LLM nên bộ phân tích cục bộ chỉ hỗ trợ các lệnh mẫu "
+                    "(tạo layer, vẽ hình chữ nhật WxH, vẽ đường tròn R, đếm block, tổng chiều dài, xuất CSV)."
+                ),
+                actions=[],
+                used_fallback=True,
+            )
+
+        return PlannerOutput(
+            reasoning="Đã phân tích yêu cầu bằng bộ lệnh cục bộ (Offline Fallback).",
+            actions=actions,
+            used_fallback=True,
+        )

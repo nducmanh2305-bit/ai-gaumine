@@ -1,0 +1,149 @@
+"""CustomTkinter floating control panel for AI CAD Gaumine."""
+
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import messagebox
+
+from app.agent_core import AgentExecutor, PlannedAction
+from app.cad_bridge.base import CadAdapter
+from app.config import AppConfig
+from app.screen_context import capture_primary_screen
+
+
+def launch_app(cad: CadAdapter, config: AppConfig) -> None:
+    import customtkinter as ctk  # type: ignore[import-untyped]
+
+    ctk.set_appearance_mode("dark")
+    ctk.set_default_color_theme("blue")
+
+    executor = AgentExecutor(cad=cad, config=config)
+    latest_screenshot_b64: dict[str, str | None] = {"data": None}
+
+    root = ctk.CTk()
+    root.title(f"{config.app_name} v{config.version}")
+    root.geometry("460x700")
+    root.attributes("-topmost", config.always_on_top)
+
+    # --- Top Status Bar ---
+    top_frame = ctk.CTkFrame(root)
+    top_frame.pack(fill="x", padx=12, pady=(12, 6))
+
+    status_var = tk.StringVar(value="Chưa kết nối AutoCAD")
+    status_label = ctk.CTkLabel(top_frame, textvariable=status_var, anchor="w")
+    status_label.pack(side="left", padx=8, pady=6, expand=True, fill="x")
+
+    def toggle_topmost() -> None:
+        root.attributes("-topmost", bool(topmost_var.get()))
+
+    topmost_var = tk.BooleanVar(value=config.always_on_top)
+    topmost_sw = ctk.CTkSwitch(
+        top_frame, text="Ghim", variable=topmost_var, command=toggle_topmost, width=60
+    )
+    topmost_sw.pack(side="right", padx=6)
+
+    def refresh_state() -> None:
+        state = cad.get_drawing_state()
+        if state.connected:
+            status_var.set(
+                f"Đã nối: {state.drawing_name} | Layer: {state.active_layer} | Chọn: {state.selection_count}"
+            )
+        else:
+            status_var.set("Chưa kết nối AutoCAD")
+
+    def on_connect() -> None:
+        res = cad.connect()
+        append_log(res.message)
+        refresh_state()
+
+    connect_btn = ctk.CTkButton(
+        root, text="Kết nối AutoCAD đang mở", command=on_connect, height=34
+    )
+    connect_btn.pack(fill="x", padx=12, pady=4)
+
+    # --- Quick Actions & Screen Capture ---
+    quick_frame = ctk.CTkFrame(root)
+    quick_frame.pack(fill="x", padx=12, pady=6)
+
+    def on_capture_screen() -> None:
+        cap = capture_primary_screen()
+        if cap.ok:
+            latest_screenshot_b64["data"] = cap.image_base64
+        append_log(cap.message)
+
+    def run_quick(tool_name: str) -> None:
+        res = executor.execute_action(PlannedAction(tool=tool_name, args={}))
+        append_log(res.message)
+        refresh_state()
+
+    ctk.CTkButton(
+        quick_frame, text="Đọc màn hình", command=on_capture_screen, width=110
+    ).pack(side="left", padx=4, pady=6)
+    ctk.CTkButton(
+        quick_frame,
+        text="Đếm Block",
+        command=lambda: run_quick("count_blocks"),
+        width=95,
+    ).pack(side="left", padx=4, pady=6)
+    ctk.CTkButton(
+        quick_frame,
+        text="Tổng dài",
+        command=lambda: run_quick("sum_lengths_by_layer"),
+        width=90,
+    ).pack(side="left", padx=4, pady=6)
+    ctk.CTkButton(
+        quick_frame,
+        text="Xuất CSV",
+        command=lambda: run_quick("export_takeoff_csv"),
+        width=90,
+    ).pack(side="left", padx=4, pady=6)
+
+    # --- Prompt Box ---
+    ctk.CTkLabel(root, text="Yêu cầu kỹ thuật (Tiếng Việt / CAD):", anchor="w").pack(
+        fill="x", padx=12, pady=(6, 2)
+    )
+    prompt_box = ctk.CTkTextbox(root, height=90)
+    prompt_box.pack(fill="x", padx=12, pady=4)
+
+    def on_run_prompt() -> None:
+        text = prompt_box.get("1.0", "end").strip()
+        if not text:
+            return
+        append_log(f"> Yêu cầu: {text}")
+        plan = executor.plan(text, screenshot_b64=latest_screenshot_b64["data"])
+        append_log(f"[Agent hiểu]: {plan.reasoning}")
+        if not plan.actions:
+            return
+
+        needs_confirm = any(a.requires_confirmation for a in plan.actions)
+        if needs_confirm:
+            summary = "\n".join(f"- {a.tool}({a.args})" for a in plan.actions)
+            if not messagebox.askyesno(
+                "Xác nhận thao tác CAD",
+                f"Agent chuẩn bị chạy các lệnh sau:\n{summary}\n\nBạn có đồng ý không?",
+            ):
+                append_log("Đã hủy thực thi theo yêu cầu người dùng.")
+                return
+
+        for res in executor.execute_plan(plan.actions):
+            append_log(res.message)
+        refresh_state()
+
+    run_btn = ctk.CTkButton(
+        root, text="Phân tích & Thực thi trên AutoCAD", command=on_run_prompt, height=38
+    )
+    run_btn.pack(fill="x", padx=12, pady=6)
+
+    # --- Execution Log ---
+    ctk.CTkLabel(root, text="Nhật ký thực thi:", anchor="w").pack(
+        fill="x", padx=12, pady=(6, 2)
+    )
+    log_box = ctk.CTkTextbox(root)
+    log_box.pack(fill="both", expand=True, padx=12, pady=(4, 12))
+
+    def append_log(msg: str) -> None:
+        log_box.insert("end", msg + "\n\n")
+        log_box.see("end")
+
+    append_log("AI CAD Gaumine đã sẵn sàng. Bấm 'Kết nối AutoCAD đang mở' để bắt đầu.")
+    root.mainloop()

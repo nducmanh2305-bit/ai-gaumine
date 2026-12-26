@@ -1,0 +1,176 @@
+"""Plans and executes CAD actions safely against a CadAdapter."""
+
+from __future__ import annotations
+
+import csv
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from app.cad_bridge.base import ActionResult, CadAdapter
+from app.config import AppConfig
+
+from .llm_client import LLMClient
+from .tools import MUTATING_BATCH_TOOLS
+
+
+@dataclass
+class PlannedAction:
+    tool: str
+    args: dict[str, Any]
+    requires_confirmation: bool = False
+
+
+@dataclass
+class PlanResult:
+    reasoning: str
+    actions: list[PlannedAction] = field(default_factory=list)
+    used_fallback: bool = False
+
+
+class AgentExecutor:
+    """Coordinates planning (LLM/fallback) and safe execution on CadAdapter."""
+
+    def __init__(self, cad: CadAdapter, config: AppConfig) -> None:
+        self._cad = cad
+        self._config = config
+        self._llm = LLMClient(config)
+
+    def plan(
+        self, user_prompt: str, screenshot_b64: str | None = None
+    ) -> PlanResult:
+        state = self._cad.get_drawing_state()
+        output = self._llm.plan(
+            user_prompt=user_prompt,
+            drawing_state=state,
+            screenshot_b64=screenshot_b64,
+        )
+        planned = [
+            PlannedAction(
+                tool=str(item.get("tool", "")),
+                args=dict(item.get("args", {})),
+                requires_confirmation=str(item.get("tool", "")) in MUTATING_BATCH_TOOLS,
+            )
+            for item in output.actions
+            if item.get("tool")
+        ]
+        return PlanResult(
+            reasoning=output.reasoning,
+            actions=planned,
+            used_fallback=output.used_fallback,
+        )
+
+    def execute_action(self, action: PlannedAction) -> ActionResult:
+        tool = action.tool
+        args = action.args
+
+        if tool == "ensure_layer":
+            return self._cad.ensure_layer(
+                name=str(args["name"]),
+                color_index=int(args.get("color_index", 7)),
+                set_active=bool(args.get("set_active", True)),
+            )
+        if tool == "set_selection_layer":
+            return self._cad.set_selection_layer(layer_name=str(args["layer_name"]))
+        if tool == "add_line":
+            s = args["start"]
+            e = args["end"]
+            return self._cad.add_line(
+                start=(float(s[0]), float(s[1])),
+                end=(float(e[0]), float(e[1])),
+                layer=args.get("layer"),
+            )
+        if tool == "add_rectangle":
+            c = args.get("corner1", [0.0, 0.0])
+            return self._cad.add_rectangle(
+                corner1=(float(c[0]), float(c[1])),
+                width=float(args["width"]),
+                height=float(args["height"]),
+                layer=args.get("layer"),
+            )
+        if tool == "add_circle":
+            c = args.get("center", [0.0, 0.0])
+            return self._cad.add_circle(
+                center=(float(c[0]), float(c[1])),
+                radius=float(args["radius"]),
+                layer=args.get("layer"),
+            )
+        if tool == "add_text":
+            p = args.get("position", [0.0, 0.0])
+            return self._cad.add_text(
+                text=str(args["text"]),
+                position=(float(p[0]), float(p[1])),
+                height=float(args.get("height", 150.0)),
+                layer=args.get("layer"),
+            )
+        if tool == "add_dim_aligned":
+            p1 = args["p1"]
+            p2 = args["p2"]
+            tp = args["text_position"]
+            return self._cad.add_dim_aligned(
+                p1=(float(p1[0]), float(p1[1])),
+                p2=(float(p2[0]), float(p2[1])),
+                text_position=(float(tp[0]), float(tp[1])),
+                layer=args.get("layer"),
+            )
+        if tool == "count_blocks":
+            blocks = self._cad.count_blocks(args.get("block_name_filter"))
+            lines = [f"- {b.name}: {b.count}" for b in blocks] or ["(Không có Block nào)"]
+            return ActionResult(
+                ok=True,
+                message="Thống kê Block:\n" + "\n".join(lines),
+                data={"blocks": [{"name": b.name, "count": b.count} for b in blocks]},
+            )
+        if tool == "sum_lengths_by_layer":
+            lengths = self._cad.sum_lengths_by_layer(args.get("layer_filter"))
+            lines = [
+                f"- {s.layer}: {s.entity_count} đối tượng, tổng dài = {s.total_length}"
+                for s in lengths
+            ] or ["(Không có Line/Polyline nào)"]
+            return ActionResult(
+                ok=True,
+                message="Tổng chiều dài theo Layer:\n" + "\n".join(lines),
+                data={
+                    "lengths": [
+                        {
+                            "layer": s.layer,
+                            "entity_count": s.entity_count,
+                            "total_length": s.total_length,
+                        }
+                        for s in lengths
+                    ]
+                },
+            )
+        if tool == "export_takeoff_csv":
+            return self._export_takeoff_csv(str(args.get("filename", "takeoff_report.csv")))
+        if tool == "send_command":
+            return self._cad.send_command(str(args["command"]))
+
+        return ActionResult(ok=False, message=f"Tool không hỗ trợ: {tool}")
+
+    def execute_plan(self, actions: list[PlannedAction]) -> list[ActionResult]:
+        return [self.execute_action(a) for a in actions]
+
+    def _export_takeoff_csv(self, filename: str) -> ActionResult:
+        if not self._cad.is_connected():
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        export_dir = Path(self._config.export_dir)
+        export_dir.mkdir(parents=True, exist_ok=True)
+        out_path = export_dir / Path(filename).name
+
+        blocks = self._cad.count_blocks()
+        lengths = self._cad.sum_lengths_by_layer()
+
+        with out_path.open("w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.writer(f)
+            writer.writerow(["Loai", "Ten / Layer", "So luong", "Tong chieu dai"])
+            for b in blocks:
+                writer.writerow(["Block", b.name, b.count, ""])
+            for s in lengths:
+                writer.writerow(["LayerLength", s.layer, s.entity_count, s.total_length])
+
+        return ActionResult(
+            ok=True,
+            message=f"Đã xuất bảng bóc tách ra '{out_path}'.",
+            data={"path": str(out_path)},
+        )

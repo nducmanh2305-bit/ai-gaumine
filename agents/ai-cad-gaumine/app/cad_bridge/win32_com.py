@@ -1,0 +1,262 @@
+"""Windows AutoCAD COM API adapter using pywin32."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .base import (
+    ActionResult,
+    BlockCount,
+    CadAdapter,
+    DrawingState,
+    LayerInfo,
+    LengthSummary,
+    Point2D,
+)
+
+
+def _to_variant_3d(pt: Point2D) -> Any:
+    import pythoncom  # type: ignore[import-untyped]
+    import win32com.client  # type: ignore[import-untyped]
+
+    return win32com.client.VARIANT(
+        pythoncom.VT_ARRAY | pythoncom.VT_R8, (float(pt[0]), float(pt[1]), 0.0)
+    )
+
+
+def _to_variant_2d_flat(points: list[Point2D]) -> Any:
+    import pythoncom  # type: ignore[import-untyped]
+    import win32com.client  # type: ignore[import-untyped]
+
+    flat: list[float] = []
+    for x, y in points:
+        flat.extend([float(x), float(y)])
+    return win32com.client.VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_R8, flat)
+
+
+class Win32ComCadAdapter(CadAdapter):
+    """Connects directly to a running AutoCAD instance on Windows via COM."""
+
+    def __init__(self) -> None:
+        self._acad: Any = None
+
+    def connect(self) -> ActionResult:
+        try:
+            import win32com.client  # type: ignore[import-untyped]
+
+            self._acad = win32com.client.GetActiveObject("AutoCAD.Application")
+            doc = self._acad.ActiveDocument
+            return ActionResult(
+                ok=True,
+                message=f"Đã kết nối AutoCAD: {doc.Name}",
+                data={"drawing_name": doc.Name},
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._acad = None
+            return ActionResult(
+                ok=False,
+                message=(
+                    "Không kết nối được AutoCAD đang chạy. Hãy đảm bảo AutoCAD đã mở "
+                    f"một bản vẽ trên Windows. Chi tiết: {exc}"
+                ),
+            )
+
+    def _doc(self) -> Any:
+        if self._acad is None:
+            raise RuntimeError("Chưa kết nối AutoCAD.")
+        return self._acad.ActiveDocument
+
+    def is_connected(self) -> bool:
+        try:
+            return self._acad is not None and self._acad.ActiveDocument is not None
+        except Exception:  # noqa: BLE001
+            return False
+
+    def get_drawing_state(self) -> DrawingState:
+        if not self.is_connected():
+            return DrawingState(connected=False)
+        doc = self._doc()
+        layers = [
+            LayerInfo(
+                name=layer.Name,
+                color_index=int(layer.Color),
+                is_on=bool(layer.LayerOn),
+                is_frozen=bool(layer.Freeze),
+            )
+            for layer in doc.Layers
+        ]
+        blocks = sorted({blk.Name for blk in doc.Blocks if not blk.Name.startswith("*")})
+        selection_count = 0
+        try:
+            selection_count = int(doc.PickfirstSelectionSet.Count)
+        except Exception:  # noqa: BLE001
+            selection_count = 0
+        return DrawingState(
+            connected=True,
+            drawing_name=str(doc.Name),
+            active_layer=str(doc.ActiveLayer.Name),
+            layers=layers,
+            block_names=blocks,
+            modelspace_count=int(doc.ModelSpace.Count),
+            selection_count=selection_count,
+        )
+
+    def ensure_layer(
+        self, name: str, color_index: int = 7, set_active: bool = True
+    ) -> ActionResult:
+        if not self.is_connected():
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        doc = self._doc()
+        layer = doc.Layers.Add(name)
+        layer.Color = int(color_index)
+        if set_active:
+            doc.ActiveLayer = layer
+        return ActionResult(
+            ok=True,
+            message=f"Đã thiết lập layer '{name}' (màu {color_index}).",
+            data={"layer": name, "active": set_active},
+        )
+
+    def set_selection_layer(self, layer_name: str) -> ActionResult:
+        if not self.is_connected():
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        doc = self._doc()
+        doc.Layers.Add(layer_name)
+        ss = doc.PickfirstSelectionSet
+        changed = 0
+        for ent in ss:
+            ent.Layer = layer_name
+            changed += 1
+        return ActionResult(
+            ok=True,
+            message=f"Đã chuyển {changed} đối tượng đang chọn sang layer '{layer_name}'.",
+            data={"changed_count": changed},
+        )
+
+    def add_line(
+        self, start: Point2D, end: Point2D, layer: str | None = None
+    ) -> ActionResult:
+        if not self.is_connected():
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        doc = self._doc()
+        ent = doc.ModelSpace.AddLine(_to_variant_3d(start), _to_variant_3d(end))
+        if layer:
+            doc.Layers.Add(layer)
+            ent.Layer = layer
+        return ActionResult(ok=True, message=f"Đã vẽ Line {start} -> {end}.")
+
+    def add_polyline(
+        self, points: list[Point2D], closed: bool = False, layer: str | None = None
+    ) -> ActionResult:
+        if not self.is_connected():
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        if len(points) < 2:
+            return ActionResult(ok=False, message="Polyline cần ít nhất 2 điểm.")
+        doc = self._doc()
+        ent = doc.ModelSpace.AddLightWeightPolyline(_to_variant_2d_flat(points))
+        ent.Closed = bool(closed)
+        if layer:
+            doc.Layers.Add(layer)
+            ent.Layer = layer
+        return ActionResult(
+            ok=True,
+            message=f"Đã vẽ Polyline ({len(points)} đỉnh, closed={closed}).",
+        )
+
+    def add_rectangle(
+        self, corner1: Point2D, width: float, height: float, layer: str | None = None
+    ) -> ActionResult:
+        x, y = corner1
+        pts = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)]
+        return self.add_polyline(pts, closed=True, layer=layer)
+
+    def add_circle(
+        self, center: Point2D, radius: float, layer: str | None = None
+    ) -> ActionResult:
+        if not self.is_connected():
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        doc = self._doc()
+        ent = doc.ModelSpace.AddCircle(_to_variant_3d(center), float(radius))
+        if layer:
+            doc.Layers.Add(layer)
+            ent.Layer = layer
+        return ActionResult(ok=True, message=f"Đã vẽ Circle tâm {center}, R={radius}.")
+
+    def add_text(
+        self,
+        text: str,
+        position: Point2D,
+        height: float = 150.0,
+        layer: str | None = None,
+    ) -> ActionResult:
+        if not self.is_connected():
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        doc = self._doc()
+        ent = doc.ModelSpace.AddText(text, _to_variant_3d(position), float(height))
+        if layer:
+            doc.Layers.Add(layer)
+            ent.Layer = layer
+        return ActionResult(ok=True, message=f"Đã thêm Text '{text}'.")
+
+    def add_dim_aligned(
+        self,
+        p1: Point2D,
+        p2: Point2D,
+        text_position: Point2D,
+        layer: str | None = None,
+    ) -> ActionResult:
+        if not self.is_connected():
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        doc = self._doc()
+        ent = doc.ModelSpace.AddDimAligned(
+            _to_variant_3d(p1), _to_variant_3d(p2), _to_variant_3d(text_position)
+        )
+        if layer:
+            doc.Layers.Add(layer)
+            ent.Layer = layer
+        return ActionResult(ok=True, message=f"Đã ghi DimAligned {p1} -> {p2}.")
+
+    def count_blocks(self, block_name_filter: str | None = None) -> list[BlockCount]:
+        if not self.is_connected():
+            return []
+        doc = self._doc()
+        counts: dict[str, int] = {}
+        needle = block_name_filter.lower() if block_name_filter else None
+        for ent in doc.ModelSpace:
+            if getattr(ent, "ObjectName", "") == "AcDbBlockReference":
+                name = str(getattr(ent, "EffectiveName", ent.Name))
+                if needle and needle not in name.lower():
+                    continue
+                counts[name] = counts.get(name, 0) + 1
+        return [BlockCount(name=k, count=v) for k, v in sorted(counts.items())]
+
+    def sum_lengths_by_layer(
+        self, layer_filter: str | None = None
+    ) -> list[LengthSummary]:
+        if not self.is_connected():
+            return []
+        doc = self._doc()
+        grouped: dict[str, tuple[int, float]] = {}
+        needle = layer_filter.lower() if layer_filter else None
+        for ent in doc.ModelSpace:
+            obj_name = getattr(ent, "ObjectName", "")
+            if obj_name not in ("AcDbLine", "AcDbPolyline", "AcDb2dPolyline"):
+                continue
+            layer = str(ent.Layer)
+            if needle and needle not in layer.lower():
+                continue
+            length = float(getattr(ent, "Length", 0.0))
+            cnt, total = grouped.get(layer, (0, 0.0))
+            grouped[layer] = (cnt + 1, total + length)
+        return [
+            LengthSummary(layer=layer, entity_count=cnt, total_length=round(total, 2))
+            for layer, (cnt, total) in sorted(grouped.items())
+        ]
+
+    def send_command(self, command: str) -> ActionResult:
+        if not self.is_connected():
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        doc = self._doc()
+        cmd = command if command.endswith("\n") else f"{command}\n"
+        doc.SendCommand(cmd)
+        return ActionResult(ok=True, message=f"Đã gửi lệnh: {command.strip()}")
