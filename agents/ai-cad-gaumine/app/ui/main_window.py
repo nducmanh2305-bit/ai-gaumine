@@ -118,7 +118,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         )
 
     ctk.CTkButton(
-        quick_frame, text="Đọc màn hình", command=on_capture_screen, width=105
+        quick_frame, text="Quét", command=on_capture_screen, width=80
     ).pack(side="left", padx=4, pady=6)
     ctk.CTkButton(
         quick_frame,
