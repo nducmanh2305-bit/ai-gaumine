@@ -18,7 +18,7 @@ class ScreenCaptureResult:
     captured_at: str = ""
 
 
-def capture_primary_screen(max_width: int = 1600) -> ScreenCaptureResult:
+def capture_primary_screen(max_width: int = 1280) -> ScreenCaptureResult:
     """Capture the primary monitor and return a resized base64-encoded PNG."""
     try:
         import mss  # type: ignore[import-untyped]

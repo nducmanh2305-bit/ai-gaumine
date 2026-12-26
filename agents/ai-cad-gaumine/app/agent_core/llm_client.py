@@ -90,6 +90,7 @@ class LLMClient:
                     state_summary=state_summary,
                     user_prompt=user_prompt,
                     screenshot_b64=screenshot_b64,
+                    timeout_sec=180.0 if is_local else 45.0,
                 )
 
             parsed = self._extract_json(content)
@@ -100,8 +101,9 @@ class LLMClient:
             )
         except Exception as exc:  # noqa: BLE001
             fallback = self._offline_fallback(user_prompt)
+            label = "Local AI" if is_local else "LLM"
             fallback.reasoning = (
-                f"[Lỗi gọi LLM: {exc} — chuyển sang bộ phân tích cục bộ] "
+                f"[Lỗi gọi {label}: {exc} — chuyển sang bộ phân tích cục bộ] "
                 + fallback.reasoning
             )
             return fallback
@@ -163,6 +165,7 @@ class LLMClient:
         state_summary: dict[str, Any],
         user_prompt: str,
         screenshot_b64: str | None,
+        timeout_sec: float = 45.0,
     ) -> str:
         import httpx  # type: ignore[import-untyped]
 
@@ -183,7 +186,7 @@ class LLMClient:
                 }
             )
 
-        payload = {
+        payload: dict[str, Any] = {
             "model": model,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
@@ -197,7 +200,10 @@ class LLMClient:
             "Content-Type": "application/json",
         }
         url = f"{base_url}/chat/completions"
-        resp = httpx.post(url, headers=headers, json=payload, timeout=45.0)
+        resp = httpx.post(url, headers=headers, json=payload, timeout=timeout_sec)
+        if resp.status_code == 400 and "response_format" in resp.text:
+            payload.pop("response_format", None)
+            resp = httpx.post(url, headers=headers, json=payload, timeout=timeout_sec)
         if resp.status_code >= 400:
             raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
         return str(resp.json()["choices"][0]["message"]["content"])
