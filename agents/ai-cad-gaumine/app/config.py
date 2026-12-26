@@ -10,7 +10,7 @@ from pathlib import Path
 
 SETTINGS_FILE = Path.home() / ".ai_cad_gaumine.json"
 
-DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 
 

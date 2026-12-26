@@ -60,40 +60,26 @@ class LLMClient:
                 "modelspace_count": drawing_state.modelspace_count,
                 "selection_count": drawing_state.selection_count,
             }
-            user_content: list[dict[str, Any]] = [
-                {
-                    "type": "text",
-                    "text": (
-                        f"Trạng thái AutoCAD hiện tại:\n{json.dumps(state_summary, ensure_ascii=False)}\n\n"
-                        f"Yêu cầu của người dùng:\n{user_prompt}"
-                    ),
-                }
-            ]
-            if screenshot_b64:
-                user_content.append(
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": f"data:image/png;base64,{screenshot_b64}"},
-                    }
+            base_url = self._config.llm_base_url.rstrip("/")
+            if "generativelanguage.googleapis.com" in base_url:
+                content = self._call_gemini_native(
+                    base_url=base_url,
+                    model=self._config.llm_model,
+                    api_key=self._config.llm_api_key,
+                    state_summary=state_summary,
+                    user_prompt=user_prompt,
+                    screenshot_b64=screenshot_b64,
+                )
+            else:
+                content = self._call_openai_compatible(
+                    base_url=base_url,
+                    model=self._config.llm_model,
+                    api_key=self._config.llm_api_key,
+                    state_summary=state_summary,
+                    user_prompt=user_prompt,
+                    screenshot_b64=screenshot_b64,
                 )
 
-            payload = {
-                "model": self._config.llm_model,
-                "messages": [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": user_content},
-                ],
-                "temperature": 0.1,
-                "response_format": {"type": "json_object"},
-            }
-            headers = {
-                "Authorization": f"Bearer {self._config.llm_api_key}",
-                "Content-Type": "application/json",
-            }
-            url = f"{self._config.llm_base_url.rstrip('/')}/chat/completions"
-            resp = httpx.post(url, headers=headers, json=payload, timeout=45.0)
-            resp.raise_for_status()
-            content = resp.json()["choices"][0]["message"]["content"]
             parsed = json.loads(content)
             return PlannerOutput(
                 reasoning=str(parsed.get("reasoning", "")),
@@ -107,6 +93,102 @@ class LLMClient:
                 + fallback.reasoning
             )
             return fallback
+
+    @staticmethod
+    def _call_gemini_native(
+        base_url: str,
+        model: str,
+        api_key: str,
+        state_summary: dict[str, Any],
+        user_prompt: str,
+        screenshot_b64: str | None,
+    ) -> str:
+        import httpx  # type: ignore[import-untyped]
+
+        parts: list[dict[str, Any]] = [
+            {
+                "text": (
+                    f"{SYSTEM_PROMPT}\n\n"
+                    f"Trạng thái AutoCAD hiện tại:\n{json.dumps(state_summary, ensure_ascii=False)}\n\n"
+                    f"Yêu cầu của người dùng:\n{user_prompt}"
+                )
+            }
+        ]
+        if screenshot_b64:
+            parts.append(
+                {
+                    "inline_data": {
+                        "mime_type": "image/png",
+                        "data": screenshot_b64,
+                    }
+                }
+            )
+
+        clean_base = base_url.replace("/openai", "").rstrip("/")
+        url = f"{clean_base}/models/{model}:generateContent"
+        headers = {
+            "x-goog-api-key": api_key.strip(),
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "contents": [{"parts": parts}],
+            "generationConfig": {
+                "temperature": 0.1,
+                "responseMimeType": "application/json",
+            },
+        }
+        resp = httpx.post(url, headers=headers, json=payload, timeout=45.0)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+        data = resp.json()
+        return str(data["candidates"][0]["content"]["parts"][0]["text"])
+
+    @staticmethod
+    def _call_openai_compatible(
+        base_url: str,
+        model: str,
+        api_key: str,
+        state_summary: dict[str, Any],
+        user_prompt: str,
+        screenshot_b64: str | None,
+    ) -> str:
+        import httpx  # type: ignore[import-untyped]
+
+        user_content: list[dict[str, Any]] = [
+            {
+                "type": "text",
+                "text": (
+                    f"Trạng thái AutoCAD hiện tại:\n{json.dumps(state_summary, ensure_ascii=False)}\n\n"
+                    f"Yêu cầu của người dùng:\n{user_prompt}"
+                ),
+            }
+        ]
+        if screenshot_b64:
+            user_content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{screenshot_b64}"},
+                }
+            )
+
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_content},
+            ],
+            "temperature": 0.1,
+            "response_format": {"type": "json_object"},
+        }
+        headers = {
+            "Authorization": f"Bearer {api_key.strip()}",
+            "Content-Type": "application/json",
+        }
+        url = f"{base_url}/chat/completions"
+        resp = httpx.post(url, headers=headers, json=payload, timeout=45.0)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+        return str(resp.json()["choices"][0]["message"]["content"])
 
     @staticmethod
     def _offline_fallback(user_prompt: str) -> PlannerOutput:
