@@ -40,6 +40,13 @@ def find_ai_gaumine_drive_dir() -> Path | None:
     for path in candidates:
         if path.exists() and path.is_dir():
             return path
+
+    # Fallback: locate mounted Google Drive root so AI_GAUMINE/03_RESULTS can be created
+    for drive_letter in ("G", "H", "F", "E", "D"):
+        for sub in ("My Drive", "Drive của tôi"):
+            root_p = Path(f"{drive_letter}:/{sub}")
+            if root_p.exists() and root_p.is_dir():
+                return root_p / "AI_GAUMINE"
     return None
 
 
@@ -93,6 +100,8 @@ class AppConfig:
     def resolve_export_dir(self) -> Path:
         if self.export_dir.strip():
             return Path(self.export_dir)
+        if self.drive_root is None or not self.drive_root.parent.exists():
+            self.drive_root = find_ai_gaumine_drive_dir()
         if self.drive_root is not None:
             return self.drive_root / "03_RESULTS"
         return Path("exports")
