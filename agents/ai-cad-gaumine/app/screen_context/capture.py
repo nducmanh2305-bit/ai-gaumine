@@ -51,3 +51,35 @@ def capture_primary_screen(max_width: int = 960) -> ScreenCaptureResult:
             ok=False,
             message=f"Không thể chụp màn hình trong môi trường hiện tại: {exc}",
         )
+
+
+def save_capture_to_dir(
+    cap: ScreenCaptureResult,
+    export_dir: object,
+    filename: str = "AI_GAUMINE_CAD_LATEST.jpg",
+) -> tuple[bool, str, str]:
+    """Save a captured JPEG screenshot to export_dir (e.g. Google Drive 03_RESULTS)."""
+    from pathlib import Path
+
+    if not cap.ok or not cap.image_base64:
+        return False, cap.message or "Không có dữ liệu ảnh để lưu.", ""
+    try:
+        out_dir = Path(str(export_dir))
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / Path(filename).name
+        out_path.write_bytes(base64.b64decode(cap.image_base64))
+        return True, f"Đã lưu ảnh bản vẽ ({cap.width}x{cap.height}) tại:\n- {out_path}", str(out_path)
+    except PermissionError as exc:
+        return (
+            False,
+            f"Lưu ảnh thất bại (không có quyền ghi / file đang mở): {exc}. Hãy kiểm tra Google Drive rồi thử lại.",
+            "",
+        )
+    except OSError as exc:
+        return (
+            False,
+            f"Lưu ảnh thất bại (lỗi ổ đĩa / đường dẫn): {exc}. Hãy kiểm tra Google Drive Desktop đã bật chưa.",
+            "",
+        )
+    except Exception as exc:  # noqa: BLE001
+        return False, f"Lưu ảnh thất bại: {exc}.", ""

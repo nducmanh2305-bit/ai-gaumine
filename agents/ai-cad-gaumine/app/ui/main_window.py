@@ -19,7 +19,7 @@ from app.config import (
     AppConfig,
     save_local_settings,
 )
-from app.screen_context import capture_primary_screen
+from app.screen_context import capture_primary_screen, save_capture_to_dir
 from app.updater import update_from_github
 
 
@@ -156,10 +156,34 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     quick_frame.pack(fill="x", padx=12, pady=6)
 
     def on_capture_screen() -> None:
-        cap = capture_primary_screen()
-        if cap.ok:
-            latest_screenshot_b64["data"] = cap.image_base64
-        append_log(cap.message)
+        import time
+
+        root.withdraw()
+        root.update()
+        time.sleep(0.15)
+        try:
+            cap = capture_primary_screen(max_width=1600)
+        finally:
+            root.deiconify()
+            root.lift()
+        if not cap.ok:
+            append_log(cap.message)
+            messagebox.showerror("Chụp ảnh thất bại", cap.message)
+            return
+        latest_screenshot_b64["data"] = cap.image_base64
+        export_dir = config.resolve_export_dir()
+        ok, save_msg, _ = save_capture_to_dir(cap, export_dir)
+        drive_note = (
+            " (đồng bộ Google Drive AI_GAUMINE)"
+            if config.drive_root is not None and not config.export_dir.strip()
+            else ""
+        )
+        full_msg = f"{save_msg}{drive_note}" if ok else save_msg
+        append_log(full_msg)
+        if ok:
+            messagebox.showinfo("Đã đẩy ảnh bản vẽ", full_msg)
+        else:
+            messagebox.showerror("Lưu ảnh thất bại", full_msg)
 
     def run_quick(tool_name: str) -> None:
         try:
