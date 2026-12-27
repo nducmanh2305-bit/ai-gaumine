@@ -66,6 +66,14 @@ class TestAgentExecutor(unittest.TestCase):
         parsed = LLMClient._extract_json('```json\n{"reasoning": "ok", "actions": []}\n```')
         self.assertEqual(parsed["reasoning"], "ok")
 
+    def test_export_csv_reports_errors(self) -> None:
+        self.cad.disconnect()
+        res_disc = self.executor.execute_action(
+            PlannedAction(tool="export_takeoff_csv", args={})
+        )
+        self.assertFalse(res_disc.ok)
+        self.assertIn("Chưa kết nối AutoCAD", res_disc.message)
+
 
 if __name__ == "__main__":
     unittest.main()

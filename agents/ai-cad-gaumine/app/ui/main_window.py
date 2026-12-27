@@ -162,8 +162,19 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         append_log(cap.message)
 
     def run_quick(tool_name: str) -> None:
-        res = executor.execute_action(PlannedAction(tool=tool_name, args={}))
+        try:
+            res = executor.execute_action(PlannedAction(tool=tool_name, args={}))
+        except Exception as exc:  # noqa: BLE001
+            err_msg = f"Lỗi thực thi '{tool_name}': {exc}"
+            append_log(err_msg)
+            messagebox.showerror("Thao tác thất bại", err_msg)
+            return
         append_log(res.message)
+        if tool_name == "export_takeoff_csv":
+            if res.ok:
+                messagebox.showinfo("Xuất CSV thành công", res.message)
+            else:
+                messagebox.showerror("Xuất CSV thất bại", res.message)
         refresh_state()
 
     def open_ai_settings() -> None:

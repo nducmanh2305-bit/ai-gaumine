@@ -205,53 +205,81 @@ class AgentExecutor:
 
     def _export_takeoff_csv(self, filename: str) -> ActionResult:
         if not self._cad.is_connected():
-            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
-        export_dir = self._config.resolve_export_dir()
-        export_dir.mkdir(parents=True, exist_ok=True)
-        out_path = export_dir / Path(filename).name
-        json_path = export_dir / "AI_GAUMINE_CAD_LATEST.json"
-
-        state = self._cad.get_drawing_state()
-        blocks = self._cad.count_blocks()
-        lengths = self._cad.sum_lengths_by_layer()
-
-        with out_path.open("w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.writer(f)
-            writer.writerow(
-                ["Loai", "Ten / Layer", "So luong", "Tong chieu dai (mm)", "Tong chieu dai (m)"]
+            return ActionResult(
+                ok=False,
+                message="Xuất CSV thất bại: Chưa kết nối AutoCAD. Hãy mở bản vẽ rồi bấm 'Kết nối AutoCAD đang mở'.",
             )
-            for b in blocks:
-                writer.writerow(["Block", b.name, b.count, "", ""])
-            for s in lengths:
-                writer.writerow(
-                    [
-                        "LayerLength",
-                        s.layer,
-                        s.entity_count,
-                        s.total_length,
-                        round(s.total_length / 1000.0, 2),
-                    ]
-                )
+        try:
+            export_dir = self._config.resolve_export_dir()
+            export_dir.mkdir(parents=True, exist_ok=True)
+            out_path = export_dir / Path(filename).name
+            json_path = export_dir / "AI_GAUMINE_CAD_LATEST.json"
 
-        payload = {
-            "source": "AI_CAD_GAUMINE",
-            "drawing_name": state.drawing_name,
-            "active_layer": state.active_layer,
-            "exported_at": datetime.now(timezone.utc).isoformat(),
-            "blocks": [{"name": b.name, "count": b.count} for b in blocks],
-            "lengths_by_layer": [
-                {
-                    "layer": s.layer,
-                    "entity_count": s.entity_count,
-                    "total_length_mm": s.total_length,
-                    "total_length_m": round(s.total_length / 1000.0, 2),
-                }
-                for s in lengths
-            ],
-        }
-        json_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+            state = self._cad.get_drawing_state()
+            blocks = self._cad.count_blocks()
+            lengths = self._cad.sum_lengths_by_layer()
+
+            with out_path.open("w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.writer(f)
+                writer.writerow(
+                    ["Loai", "Ten / Layer", "So luong", "Tong chieu dai (mm)", "Tong chieu dai (m)"]
+                )
+                for b in blocks:
+                    writer.writerow(["Block", b.name, b.count, "", ""])
+                for s in lengths:
+                    writer.writerow(
+                        [
+                            "LayerLength",
+                            s.layer,
+                            s.entity_count,
+                            s.total_length,
+                            round(s.total_length / 1000.0, 2),
+                        ]
+                    )
+
+            payload = {
+                "source": "AI_CAD_GAUMINE",
+                "drawing_name": state.drawing_name,
+                "active_layer": state.active_layer,
+                "exported_at": datetime.now(timezone.utc).isoformat(),
+                "blocks": [{"name": b.name, "count": b.count} for b in blocks],
+                "lengths_by_layer": [
+                    {
+                        "layer": s.layer,
+                        "entity_count": s.entity_count,
+                        "total_length_mm": s.total_length,
+                        "total_length_m": round(s.total_length / 1000.0, 2),
+                    }
+                    for s in lengths
+                ],
+            }
+            json_path.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        except PermissionError as exc:
+            return ActionResult(
+                ok=False,
+                message=(
+                    f"Xuất CSV thất bại (file đang bị khóa / đang mở): {exc}. "
+                    "Hãy đóng file CSV trong Excel (hoặc kiểm tra quyền ghi Google Drive) rồi thử lại."
+                ),
+            )
+        except OSError as exc:
+            return ActionResult(
+                ok=False,
+                message=(
+                    f"Xuất CSV thất bại (lỗi ổ đĩa / đường dẫn): {exc}. "
+                    "Hãy kiểm tra thư mục lưu (hoặc Google Drive Desktop đã bật chưa) rồi thử lại."
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001
+            return ActionResult(
+                ok=False,
+                message=(
+                    f"Xuất CSV thất bại: {exc}. "
+                    "Hãy nhấn Esc trong AutoCAD, bấm 'Làm mới CAD' rồi thử lại."
+                ),
+            )
 
         drive_note = (
             " (đồng bộ Google Drive AI_GAUMINE)"
@@ -260,6 +288,9 @@ class AgentExecutor:
         )
         return ActionResult(
             ok=True,
-            message=f"Đã xuất CSV & JSON{drive_note}:\n- {out_path}\n- {json_path}",
+            message=(
+                f"Đã xuất CSV & JSON{drive_note} ({len(blocks)} loại block, {len(lengths)} layer):\n"
+                f"- {out_path}\n- {json_path}"
+            ),
             data={"path": str(out_path), "json_path": str(json_path)},
         )
