@@ -5,7 +5,8 @@ namespace Gaumine.CadBridge.Core;
 
 /// <summary>
 /// Pure JSON-RPC 2.0 read-only L0 dispatcher.
-/// Validates framing size, protocol version, method allowlist, session_id, and document_id.
+/// Validates framing size, protocol version, method allowlist, non-empty session_id,
+/// and non-empty document_id on all drawing-read commands.
 /// </summary>
 public sealed class BridgeDispatcher
 {
@@ -52,6 +53,11 @@ public sealed class BridgeDispatcher
             string? id = root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String
                 ? idEl.GetString()
                 : null;
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                return BuildError(null, BridgeConstants.ErrInvalidRequest, "ID_MISSING",
+                    "Missing or empty 'id' (request_id).");
+            }
 
             var jsonrpc = root.TryGetProperty("jsonrpc", out var jrEl) ? jrEl.GetString() : null;
             if (jsonrpc != "2.0")
@@ -80,15 +86,26 @@ public sealed class BridgeDispatcher
                     $"Method '{method}' is not allowed in read-only L0 V0.");
             }
 
-            // Enforce session_id for all non-ping commands
-            string? reqSession = root.TryGetProperty("session_id", out var sEl) ? sEl.GetString() : null;
-            if (method != "cad.ping" && reqSession != _provider.SessionId)
+            // Enforce non-empty matching session_id for all non-ping commands
+            string? reqSession = root.TryGetProperty("session_id", out var sEl) && sEl.ValueKind == JsonValueKind.String
+                ? sEl.GetString()
+                : null;
+            if (method != "cad.ping" && (string.IsNullOrWhiteSpace(reqSession) || reqSession != _provider.SessionId))
             {
                 return BuildError(id, BridgeConstants.ErrSessionMismatch, "SESSION_MISMATCH",
-                    $"Session mismatch: expected '{_provider.SessionId}', got '{reqSession}'.");
+                    $"Session mismatch or missing: expected '{_provider.SessionId}', got '{reqSession}'.");
             }
 
-            string? expectedDocId = root.TryGetProperty("document_id", out var dEl) ? dEl.GetString() : null;
+            // Enforce non-empty document_id on every drawing-read command
+            string? expectedDocId = root.TryGetProperty("document_id", out var dEl) && dEl.ValueKind == JsonValueKind.String
+                ? dEl.GetString()
+                : null;
+            if (method != "cad.ping" && string.IsNullOrWhiteSpace(expectedDocId))
+            {
+                return BuildError(id, BridgeConstants.ErrDocMismatch, "DOC_ID_MISSING",
+                    $"Missing or empty 'document_id' for '{method}'.");
+            }
+
             var hasParams = root.TryGetProperty("params", out var paramsEl) && paramsEl.ValueKind == JsonValueKind.Object;
 
             try
@@ -96,14 +113,14 @@ public sealed class BridgeDispatcher
                 object result = method switch
                 {
                     "cad.ping" => _provider.Ping(),
-                    "cad.get_drawing_state" => _provider.GetDrawingState(expectedDocId),
+                    "cad.get_drawing_state" => _provider.GetDrawingState(expectedDocId!),
                     "cad.count_blocks" => _provider.CountBlocks(
-                        expectedDocId,
+                        expectedDocId!,
                         hasParams && paramsEl.TryGetProperty("block_name_filter", out var bf) && bf.ValueKind == JsonValueKind.String
                             ? bf.GetString()
                             : null),
                     "cad.sum_lengths_by_layer" => _provider.SumLengthsByLayer(
-                        expectedDocId,
+                        expectedDocId!,
                         hasParams && paramsEl.TryGetProperty("layer_filter", out var lf) && lf.ValueKind == JsonValueKind.String
                             ? lf.GetString()
                             : null),

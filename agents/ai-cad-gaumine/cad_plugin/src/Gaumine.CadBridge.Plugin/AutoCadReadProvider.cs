@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
@@ -7,23 +6,99 @@ using Gaumine.CadBridge.Core;
 namespace Gaumine.CadBridge.Plugin;
 
 /// <summary>
+/// Marshals execution strictly onto the captured AutoCAD UI SynchronizationContext.
+/// Refuses to execute if context is missing or request deadline expires before start.
+/// </summary>
+public sealed class SyncContextUiDispatcher : IUiThreadDispatcher
+{
+    private readonly SynchronizationContext? _uiContext;
+    private readonly int _uiThreadId;
+
+    public bool IsAvailable => _uiContext is not null;
+
+    public SyncContextUiDispatcher(SynchronizationContext? uiContext, int uiThreadId)
+    {
+        _uiContext = uiContext;
+        _uiThreadId = uiThreadId;
+    }
+
+    public T Invoke<T>(Func<T> action, TimeSpan timeout)
+    {
+        if (_uiContext is null)
+        {
+            throw new CadBridgeException(
+                BridgeConstants.ErrUiThreadUnavailable,
+                "UI_THREAD_UNAVAILABLE",
+                "Không có SynchronizationContext của luồng chính AutoCAD; từ chối chạy API sai luồng.");
+        }
+
+        if (Environment.CurrentManagedThreadId == _uiThreadId)
+        {
+            return action();
+        }
+
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var expired = 0;
+
+        _uiContext.Post(_ =>
+        {
+            // Never run AutoCAD API if the request already expired while waiting
+            if (Volatile.Read(ref expired) != 0)
+            {
+                return;
+            }
+            try
+            {
+                tcs.TrySetResult(action());
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+        }, null);
+
+        if (!tcs.Task.Wait(timeout))
+        {
+            Interlocked.Exchange(ref expired, 1);
+            throw new CadBridgeException(
+                BridgeConstants.ErrRequestExpired,
+                "REQUEST_EXPIRED",
+                $"Luồng chính AutoCAD bận hoặc quá thời hạn ({timeout.TotalSeconds:0.#}s); đã hủy thực thi.");
+        }
+
+        return tcs.Task.GetAwaiter().GetResult();
+    }
+}
+
+/// <summary>
 /// Read-only L0 AutoCAD .NET provider.
-/// Always marshals calls onto AutoCAD's main UI thread via SynchronizationContext,
-/// tracks unique document_id per open Document instance via ConditionalWeakTable,
-/// and preserves exact COM filtering rules for blocks and lengths.
+/// Always marshals calls onto AutoCAD's main UI thread via IUiThreadDispatcher,
+/// rejects calls when UI context is missing or expired, tracks unique document_id
+/// per open Document instance via ConditionalWeakTable, and preserves COM rules.
 /// </summary>
 public sealed class AutoCadReadProvider : ICadReadProvider
 {
-    private readonly SynchronizationContext? _uiContext;
+    private readonly IUiThreadDispatcher _uiDispatcher;
     private readonly ConditionalWeakTable<Document, StrongBox<string>> _docIds = new();
+
+    private static readonly TimeSpan PingTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan StateTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan QueryTimeout = TimeSpan.FromSeconds(15);
 
     public string SessionId { get; }
     public int ProcessId { get; }
     public string AcadVersion { get; }
 
-    public AutoCadReadProvider(SynchronizationContext? uiContext)
+    public AutoCadReadProvider(IUiThreadDispatcher uiDispatcher)
     {
-        _uiContext = uiContext;
+        _uiDispatcher = uiDispatcher ?? throw new ArgumentNullException(nameof(uiDispatcher));
+        if (!_uiDispatcher.IsAvailable)
+        {
+            throw new CadBridgeException(
+                BridgeConstants.ErrUiThreadUnavailable,
+                "UI_THREAD_UNAVAILABLE",
+                "Thiếu SynchronizationContext của luồng chính AutoCAD khi khởi tạo AutoCadReadProvider.");
+        }
         SessionId = Guid.NewGuid().ToString("N");
         ProcessId = Environment.ProcessId;
         AcadVersion = Application.GetSystemVariable("ACADVER")?.ToString() ?? "2027";
@@ -34,34 +109,16 @@ public sealed class AutoCadReadProvider : ICadReadProvider
         return _docIds.GetValue(doc, _ => new StrongBox<string>(Guid.NewGuid().ToString("N"))).Value!;
     }
 
-    private T RunOnUiThread<T>(Func<T> action)
+    private Document RequireActiveDocument(string expectedDocumentId, out string actualDocId)
     {
-        if (_uiContext is null || SynchronizationContext.Current == _uiContext)
+        if (string.IsNullOrWhiteSpace(expectedDocumentId))
         {
-            return action();
+            throw new CadBridgeException(
+                BridgeConstants.ErrDocMismatch,
+                "DOC_ID_MISSING",
+                "Thiếu hoặc rỗng document_id khi đọc bản vẽ.");
         }
-        Exception? captured = null;
-        T result = default!;
-        _uiContext.Send(_ =>
-        {
-            try
-            {
-                result = action();
-            }
-            catch (Exception ex)
-            {
-                captured = ex;
-            }
-        }, null);
-        if (captured is not null)
-        {
-            throw captured;
-        }
-        return result;
-    }
 
-    private Document RequireActiveDocument(string? expectedDocumentId, out string actualDocId)
-    {
         var doc = Application.DocumentManager.MdiActiveDocument
             ?? throw new CadBridgeException(
                 BridgeConstants.ErrNoActiveDocument,
@@ -78,7 +135,7 @@ public sealed class AutoCadReadProvider : ICadReadProvider
         }
 
         actualDocId = GetOrCreateDocumentId(doc);
-        if (!string.IsNullOrEmpty(expectedDocumentId) && actualDocId != expectedDocumentId)
+        if (actualDocId != expectedDocumentId)
         {
             throw new CadBridgeException(
                 BridgeConstants.ErrDocMismatch,
@@ -90,17 +147,17 @@ public sealed class AutoCadReadProvider : ICadReadProvider
 
     public PingResult Ping()
     {
-        return RunOnUiThread(() =>
+        return _uiDispatcher.Invoke(() =>
         {
             var doc = Application.DocumentManager.MdiActiveDocument;
             var docId = doc is not null ? GetOrCreateDocumentId(doc) : null;
             return new PingResult(SessionId, docId, ProcessId, AcadVersion, ReadOnly: true);
-        });
+        }, PingTimeout);
     }
 
-    public DrawingStateResult GetDrawingState(string? expectedDocumentId)
+    public DrawingStateResult GetDrawingState(string expectedDocumentId)
     {
-        return RunOnUiThread(() =>
+        return _uiDispatcher.Invoke(() =>
         {
             var doc = RequireActiveDocument(expectedDocumentId, out var docId);
             var db = doc.Database;
@@ -145,12 +202,12 @@ public sealed class AutoCadReadProvider : ICadReadProvider
                 SessionId, docId, doc.Name, activeLayer,
                 unitInfo.Insunits, unitInfo.UnitName, unitInfo.UnitStatus,
                 layers, blockNames, msCount, selCount);
-        });
+        }, StateTimeout);
     }
 
-    public BlockCountResult CountBlocks(string? expectedDocumentId, string? blockNameFilter)
+    public BlockCountResult CountBlocks(string expectedDocumentId, string? blockNameFilter)
     {
-        return RunOnUiThread(() =>
+        return _uiDispatcher.Invoke(() =>
         {
             var doc = RequireActiveDocument(expectedDocumentId, out var docId);
             var db = doc.Database;
@@ -183,12 +240,12 @@ public sealed class AutoCadReadProvider : ICadReadProvider
                 .ToList();
 
             return new BlockCountResult(SessionId, docId, unitInfo.Insunits, unitInfo.UnitName, unitInfo.UnitStatus, sorted);
-        });
+        }, QueryTimeout);
     }
 
-    public LengthSummaryResult SumLengthsByLayer(string? expectedDocumentId, string? layerFilter)
+    public LengthSummaryResult SumLengthsByLayer(string expectedDocumentId, string? layerFilter)
     {
-        return RunOnUiThread(() =>
+        return _uiDispatcher.Invoke(() =>
         {
             var doc = RequireActiveDocument(expectedDocumentId, out var docId);
             var db = doc.Database;
@@ -234,6 +291,6 @@ public sealed class AutoCadReadProvider : ICadReadProvider
                 .ToList();
 
             return new LengthSummaryResult(SessionId, docId, unitInfo.Insunits, unitInfo.UnitName, unitInfo.UnitStatus, sorted);
-        });
+        }, QueryTimeout);
     }
 }

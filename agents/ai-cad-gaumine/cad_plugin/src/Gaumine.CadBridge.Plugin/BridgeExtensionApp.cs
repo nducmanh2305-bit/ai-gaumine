@@ -6,7 +6,8 @@ namespace Gaumine.CadBridge.Plugin;
 
 /// <summary>
 /// AutoCAD .NET plugin entry point (read-only L0 V0).
-/// Starts the user-scoped Named Pipe bridge server on Initialize and cleans it up on Terminate.
+/// Captures the AutoCAD main UI SynchronizationContext and refuses to start
+/// if unavailable (never falls back to running AutoCAD API off-thread).
 /// </summary>
 public sealed class BridgeExtensionApp : IExtensionApplication
 {
@@ -14,7 +15,10 @@ public sealed class BridgeExtensionApp : IExtensionApplication
 
     public void Initialize()
     {
-        var provider = new AutoCadReadProvider(SynchronizationContext.Current);
+        var uiDispatcher = new SyncContextUiDispatcher(
+            SynchronizationContext.Current,
+            Environment.CurrentManagedThreadId);
+        var provider = new AutoCadReadProvider(uiDispatcher);
         _server = new NamedPipeBridgeServer(provider);
         _server.Start();
     }

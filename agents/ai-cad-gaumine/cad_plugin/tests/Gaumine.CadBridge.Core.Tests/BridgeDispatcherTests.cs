@@ -14,15 +14,15 @@ public sealed class BridgeDispatcherTests
         public string ActiveDocId { get; set; } = "doc-1";
         public int Insunits { get; set; } = 4;
 
-        private void CheckDoc(string? expected)
+        private void CheckDoc(string expected)
         {
-            if (!string.IsNullOrEmpty(expected) && expected != ActiveDocId)
+            if (string.IsNullOrWhiteSpace(expected) || expected != ActiveDocId)
                 throw new CadBridgeException(BridgeConstants.ErrDocMismatch, "DOC_MISMATCH", "Doc changed");
         }
 
         public PingResult Ping() => new(SessionId, ActiveDocId, ProcessId, AcadVersion, true);
 
-        public DrawingStateResult GetDrawingState(string? expectedDocumentId)
+        public DrawingStateResult GetDrawingState(string expectedDocumentId)
         {
             CheckDoc(expectedDocumentId);
             var u = InsunitsHelper.Resolve(Insunits);
@@ -32,7 +32,7 @@ public sealed class BridgeDispatcherTests
                 new[] { "AC_UNIT" }, 10, 0);
         }
 
-        public BlockCountResult CountBlocks(string? expectedDocumentId, string? blockNameFilter)
+        public BlockCountResult CountBlocks(string expectedDocumentId, string? blockNameFilter)
         {
             CheckDoc(expectedDocumentId);
             var u = InsunitsHelper.Resolve(Insunits);
@@ -40,12 +40,29 @@ public sealed class BridgeDispatcherTests
                 new[] { new BlockCountDto("AC_UNIT", 3) });
         }
 
-        public LengthSummaryResult SumLengthsByLayer(string? expectedDocumentId, string? layerFilter)
+        public LengthSummaryResult SumLengthsByLayer(string expectedDocumentId, string? layerFilter)
         {
             CheckDoc(expectedDocumentId);
             var u = InsunitsHelper.Resolve(Insunits);
             return new LengthSummaryResult(SessionId, ActiveDocId, u.Insunits, u.UnitName, u.UnitStatus,
                 new[] { new LengthSummaryDto("ME-AC-PIPE-GAS", 2, 120.5) });
+        }
+    }
+
+    private sealed class GuardedUiDispatcher : IUiThreadDispatcher
+    {
+        public bool IsAvailable { get; set; } = true;
+        public bool SimulateExpired { get; set; } = false;
+        public int InvokedCount { get; private set; }
+
+        public T Invoke<T>(Func<T> action, TimeSpan timeout)
+        {
+            if (!IsAvailable)
+                throw new CadBridgeException(BridgeConstants.ErrUiThreadUnavailable, "UI_THREAD_UNAVAILABLE", "No UI context");
+            if (SimulateExpired)
+                throw new CadBridgeException(BridgeConstants.ErrRequestExpired, "REQUEST_EXPIRED", "Expired before UI start");
+            InvokedCount++;
+            return action();
         }
     }
 
@@ -69,7 +86,7 @@ public sealed class BridgeDispatcherTests
     public void DisallowedMethodsReturnReadOnlyV0(string method)
     {
         var d = new BridgeDispatcher(new FakeReadProvider());
-        var json = "{\"jsonrpc\":\"2.0\",\"id\":\"9\",\"protocol_version\":\"1.0\",\"session_id\":\"sess-abc\",\"method\":\"" + method + "\",\"params\":{}}";
+        var json = "{\"jsonrpc\":\"2.0\",\"id\":\"9\",\"protocol_version\":\"1.0\",\"session_id\":\"sess-abc\",\"document_id\":\"doc-1\",\"method\":\"" + method + "\",\"params\":{}}";
         var resp = JsonDocument.Parse(d.HandleLine(json));
         Assert.Equal("READ_ONLY_V0", resp.RootElement.GetProperty("error").GetProperty("data").GetProperty("code").GetString());
     }
@@ -91,11 +108,47 @@ public sealed class BridgeDispatcherTests
     }
 
     [Fact]
+    public void MissingRequestIdSessionIdOrDocumentIdRejected()
+    {
+        var d = new BridgeDispatcher(new FakeReadProvider());
+
+        var noId = JsonDocument.Parse(d.HandleLine(
+            """{"jsonrpc":"2.0","id":"","protocol_version":"1.0","method":"cad.ping","params":{}}"""));
+        Assert.Equal("ID_MISSING", noId.RootElement.GetProperty("error").GetProperty("data").GetProperty("code").GetString());
+
+        var noSess = JsonDocument.Parse(d.HandleLine(
+            """{"jsonrpc":"2.0","id":"10","protocol_version":"1.0","session_id":"","document_id":"doc-1","method":"cad.count_blocks","params":{}}"""));
+        Assert.Equal("SESSION_MISMATCH", noSess.RootElement.GetProperty("error").GetProperty("data").GetProperty("code").GetString());
+
+        var noDoc = JsonDocument.Parse(d.HandleLine(
+            """{"jsonrpc":"2.0","id":"11","protocol_version":"1.0","session_id":"sess-abc","method":"cad.count_blocks","params":{}}"""));
+        Assert.Equal("DOC_ID_MISSING", noDoc.RootElement.GetProperty("error").GetProperty("data").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void UiDispatcherBlocksMissingContextAndExpiredRequests()
+    {
+        var ui = new GuardedUiDispatcher { IsAvailable = false };
+        var called = false;
+        var ex1 = Assert.Throws<CadBridgeException>(() => ui.Invoke(() => { called = true; return 1; }, TimeSpan.FromSeconds(1)));
+        Assert.Equal("UI_THREAD_UNAVAILABLE", ex1.Code);
+        Assert.False(called);
+
+        ui.IsAvailable = true;
+        ui.SimulateExpired = true;
+        var ex2 = Assert.Throws<CadBridgeException>(() => ui.Invoke(() => { called = true; return 1; }, TimeSpan.FromMilliseconds(50)));
+        Assert.Equal("REQUEST_EXPIRED", ex2.Code);
+        Assert.False(called);
+        Assert.Equal(0, ui.InvokedCount);
+    }
+
+    [Fact]
     public void UnitsPreserveMmInchAndUnknown()
     {
         Assert.Equal(1.0, InsunitsHelper.Resolve(4).FactorToMm);
         Assert.Equal(25.4, InsunitsHelper.Resolve(1).FactorToMm);
         Assert.Equal("UNKNOWN", InsunitsHelper.Resolve(0).UnitStatus);
+        Assert.Equal("UNKNOWN", InsunitsHelper.Resolve(99).UnitStatus);
         Assert.Null(InsunitsHelper.Resolve(0).FactorToMm);
     }
 

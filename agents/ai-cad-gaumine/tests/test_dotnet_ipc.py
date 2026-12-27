@@ -1,16 +1,18 @@
-"""Standalone unit tests for DotNetIpcCadAdapter (read-only L0 IPC V0)."""
+"""Standalone unit & regression tests for DotNetIpcCadAdapter (R01-01..R01-06)."""
 
 from __future__ import annotations
 
 import json
 import sys
+import threading
+import time
 import unittest
 from typing import Any, Callable
 
 from app.cad_bridge.base import CadAdapter
 from app.cad_bridge.dotnet_ipc import (
-    MAX_MESSAGE_BYTES,
     PROTOCOL_VERSION,
+    DeadlineLineExecutor,
     DotNetIpcCadAdapter,
     IpcBridgeError,
     UnitUnknownError,
@@ -44,6 +46,45 @@ class FakePipeTransport:
         return json.dumps(resp, ensure_ascii=False).encode("utf-8")
 
 
+class BlockingStreamTransport:
+    """Simulates real blocking I/O (silent server or partial-line stall) with real deadline."""
+
+    def __init__(self, mode: str, delay_s: float = 0.5) -> None:
+        self.mode = mode  # "silent" | "partial" | "late_reply"
+        self.delay_s = delay_s
+        self.closed = False
+        self._executor = DeadlineLineExecutor()
+        self._release = threading.Event()
+        self.late_completed = threading.Event()
+
+    def open(self, pipe_name: str, timeout: float) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+        self._release.set()
+
+    def send_and_receive(self, payload_line: bytes, timeout: float) -> bytes:
+        def _blocked_io() -> bytes:
+            if self.mode == "partial":
+                # Emit partial JSON line without newline, then stall
+                _ = b'{"jsonrpc":"2.0",'
+                self._release.wait(timeout=self.delay_s)
+                if self.closed:
+                    raise IpcBridgeError("PIPE_DISCONNECTED", "closed during partial read")
+                raise IpcBridgeError("PIPE_DISCONNECTED", "partial EOF")
+            if self.mode == "late_reply":
+                time.sleep(self.delay_s)
+                self.late_completed.set()
+                req = json.loads(payload_line.decode("utf-8"))
+                return json.dumps(_ok_resp(req, {"session_id": "s", "read_only": True})).encode("utf-8")
+            # Silent stall until cancelled
+            self._release.wait(timeout=self.delay_s)
+            raise IpcBridgeError("PIPE_DISCONNECTED", "silent stall cancelled")
+
+        return self._executor.run(timeout=timeout, fn=_blocked_io, on_cancel=self.close)
+
+
 def _ok_resp(req: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     return {
         "jsonrpc": "2.0",
@@ -64,8 +105,8 @@ def _err_resp(req: dict[str, Any], rpc_code: int, code: str, message: str) -> di
 
 def _make_standard_handler(
     session_id: str = "sess-001",
-    doc_id: str = "doc-open-001",
-    insunits: int = 4,
+    doc_id: str | None = "doc-open-001",
+    insunits: int | None = 4,
 ) -> Callable[[dict[str, Any]], dict[str, Any]]:
     def handle(req: dict[str, Any]) -> dict[str, Any]:
         method = req["method"]
@@ -106,15 +147,14 @@ def _make_standard_handler(
                 },
             )
         if method == "cad.sum_lengths_by_layer":
-            return _ok_resp(
-                req,
-                {
-                    "session_id": session_id,
-                    "document_id": doc_id,
-                    "insunits": insunits,
-                    "lengths": [{"layer": "ME-AC-PIPE-GAS", "entity_count": 2, "total_length": 100.0}],
-                },
-            )
+            res: dict[str, Any] = {
+                "session_id": session_id,
+                "document_id": doc_id,
+                "lengths": [{"layer": "ME-AC-PIPE-GAS", "entity_count": 2, "total_length": 100.0}],
+            }
+            if insunits is not None:
+                res["insunits"] = insunits
+            return _ok_resp(req, res)
         return _err_resp(req, -32010, "READ_ONLY_V0", "Denied")
 
     return handle
@@ -148,10 +188,10 @@ class TestDotNetIpcCadAdapter(unittest.TestCase):
         self.assertEqual(len(blocks), 1)
         self.assertEqual(blocks[0].count, 4)
 
+        # 100 mm -> 100.0 mm
         lengths = adapter.sum_lengths_by_layer()
         self.assertEqual(lengths[0].total_length, 100.0)
 
-        # Ensure win32com was never loaded as a fallback
         self.assertNotIn("win32com", sys.modules)
 
     def test_rejects_write_raw_and_interactive_methods(self) -> None:
@@ -191,35 +231,87 @@ class TestDotNetIpcCadAdapter(unittest.TestCase):
         with self.assertRaises(NotImplementedError):
             adapter.list_open_documents()
 
-        # None of the blocked calls touched the pipe transport
         self.assertEqual(len(transport.sent), sent_after_connect)
 
-    def test_units_mm_inch_and_unknown_blocked(self) -> None:
+    def test_r01_01_units_single_mm_normalization_and_unknown_blocked(self) -> None:
         self.assertEqual(resolve_unit_metadata(4).factor_to_mm, 1.0)
         self.assertEqual(resolve_unit_metadata(1).factor_to_mm, 25.4)
         self.assertEqual(resolve_unit_metadata(0).unit_status, "UNKNOWN")
         self.assertEqual(resolve_unit_metadata(99).unit_status, "UNKNOWN")
+        self.assertEqual(resolve_unit_metadata(None).unit_status, "UNKNOWN")
 
-        # Inches (1): raw stays 100.0, mm becomes 2540.0
+        # Millimeters (4): 100 -> 100 mm
+        a_mm = DotNetIpcCadAdapter(
+            r"\\.\pipe\gaumine-cad-v1-mm",
+            transport=FakePipeTransport(_make_standard_handler(insunits=4)),
+        )
+        a_mm.connect()
+        self.assertEqual(a_mm.sum_lengths_by_layer()[0].total_length, 100.0)
+        self.assertEqual(a_mm.sum_lengths_by_layer_mm()[0].total_length, 100.0)
+
+        # Inches (1): raw=100.0, default sum_lengths_by_layer() & _mm() BOTH return 2540.0 (converted once!)
         a_in = DotNetIpcCadAdapter(
             r"\\.\pipe\gaumine-cad-v1-in",
             transport=FakePipeTransport(_make_standard_handler(insunits=1)),
         )
         a_in.connect()
-        self.assertEqual(a_in.sum_lengths_by_layer()[0].total_length, 100.0)
+        meta_in, raw_in = a_in.sum_lengths_by_layer_raw()
+        self.assertEqual(meta_in.unit_name, "Inches")
+        self.assertEqual(raw_in[0].total_length, 100.0)
+        self.assertEqual(a_in.sum_lengths_by_layer()[0].total_length, 2540.0)
         self.assertEqual(a_in.sum_lengths_by_layer_mm()[0].total_length, 2540.0)
 
-        # Unknown (0): raw allowed with strict_units=False, mm strictly blocked
-        a_unk = DotNetIpcCadAdapter(
-            r"\\.\pipe\gaumine-cad-v1-unk",
-            transport=FakePipeTransport(_make_standard_handler(insunits=0)),
-            strict_units=True,
+        # Unknown codes (0, 99, missing/None): blocked on default adapter before producing mm output
+        for bad_unit in (0, 99, None):
+            a_bad = DotNetIpcCadAdapter(
+                r"\\.\pipe\gaumine-cad-v1-unk",
+                transport=FakePipeTransport(_make_standard_handler(insunits=bad_unit)),
+            )
+            a_bad.connect()
+            with self.assertRaises(UnitUnknownError):
+                a_bad.sum_lengths_by_layer()
+            with self.assertRaises(UnitUnknownError):
+                a_bad.sum_lengths_by_layer_mm()
+
+    def test_r01_02_strict_session_and_document_identity(self) -> None:
+        # Ping with no DWG open is allowed as long as session_id is valid
+        a_nodoc = DotNetIpcCadAdapter(
+            r"\\.\pipe\gaumine-cad-v1-nodoc",
+            transport=FakePipeTransport(_make_standard_handler(session_id="sess-ok", doc_id=None)),
         )
-        a_unk.connect()
-        with self.assertRaises(UnitUnknownError):
-            a_unk.sum_lengths_by_layer()
-        with self.assertRaises(UnitUnknownError):
-            a_unk.sum_lengths_by_layer_mm()
+        self.assertTrue(a_nodoc.connect().ok)
+        self.assertIsNone(a_nodoc.document_id)
+        with self.assertRaises(IpcBridgeError) as ctx_nodoc:
+            a_nodoc.count_blocks()
+        self.assertEqual(ctx_nodoc.exception.code, "DOC_ID_MISSING")
+
+        # Ping with empty/missing session_id must fail handshake
+        for bad_sess in ("", "   ", None):
+            def handle_bad_sess(req: dict[str, Any], s: Any = bad_sess) -> dict[str, Any]:
+                return _ok_resp(req, {"session_id": s, "document_id": "d1", "read_only": True})
+
+            a_bs = DotNetIpcCadAdapter(
+                r"\\.\pipe\gaumine-cad-v1-bs",
+                transport=FakePipeTransport(handle_bad_sess),
+            )
+            r_bs = a_bs.connect()
+            self.assertFalse(r_bs.ok)
+            self.assertEqual(r_bs.data["code"], "SESSION_MISSING")
+
+        # Response missing document_id on drawing read must be rejected
+        def handle_missing_doc(req: dict[str, Any]) -> dict[str, Any]:
+            if req["method"] == "cad.ping":
+                return _ok_resp(req, {"session_id": "sess-1", "document_id": "doc-1", "read_only": True})
+            return _ok_resp(req, {"session_id": "sess-1", "blocks": [], "insunits": 4})
+
+        a_md = DotNetIpcCadAdapter(
+            r"\\.\pipe\gaumine-cad-v1-md",
+            transport=FakePipeTransport(handle_missing_doc),
+        )
+        a_md.connect()
+        with self.assertRaises(IpcBridgeError) as ctx_md:
+            a_md.count_blocks()
+        self.assertEqual(ctx_md.exception.code, "DOC_ID_MISSING")
 
     def test_session_mismatch_and_doc_mismatch(self) -> None:
         state = {"session": "sess-1", "doc": "doc-1"}
@@ -239,13 +331,11 @@ class TestDotNetIpcCadAdapter(unittest.TestCase):
         adapter = DotNetIpcCadAdapter(r"\\.\pipe\gaumine-cad-v1-m", transport=FakePipeTransport(handle))
         self.assertTrue(adapter.connect().ok)
 
-        # Document tab changed / closed & reopened same path
         state["doc"] = "doc-2"
         with self.assertRaises(IpcBridgeError) as ctx_doc:
             adapter.count_blocks()
         self.assertEqual(ctx_doc.exception.code, "DOC_MISMATCH")
 
-        # Session changed (AutoCAD restarted)
         state["doc"] = "doc-1"
         state["session"] = "sess-2"
         with self.assertRaises(IpcBridgeError) as ctx_sess:
@@ -253,14 +343,57 @@ class TestDotNetIpcCadAdapter(unittest.TestCase):
         self.assertEqual(ctx_sess.exception.code, "SESSION_MISMATCH")
         self.assertFalse(adapter.is_connected())
 
+    def test_r01_03_real_blocking_timeout_and_late_response_discard(self) -> None:
+        # 1. Silent blocking server hits real wall-clock timeout & closes transport
+        t_silent = BlockingStreamTransport(mode="silent", delay_s=0.6)
+        a_silent = DotNetIpcCadAdapter(
+            r"\\.\pipe\gaumine-cad-v1-silent",
+            transport=t_silent,
+            timeouts={"cad.ping": 0.12},
+        )
+        t0 = time.monotonic()
+        r_silent = a_silent.connect()
+        elapsed = time.monotonic() - t0
+        self.assertFalse(r_silent.ok)
+        self.assertEqual(r_silent.data["code"], "TIMEOUT")
+        self.assertTrue(t_silent.closed)
+        self.assertLess(elapsed, 0.45)
+
+        # 2. Partial JSON line without newline hits real wall-clock timeout
+        t_partial = BlockingStreamTransport(mode="partial", delay_s=0.6)
+        a_partial = DotNetIpcCadAdapter(
+            r"\\.\pipe\gaumine-cad-v1-partial",
+            transport=t_partial,
+            timeouts={"cad.ping": 0.12},
+        )
+        t1 = time.monotonic()
+        r_partial = a_partial.connect()
+        elapsed_p = time.monotonic() - t1
+        self.assertFalse(r_partial.ok)
+        self.assertEqual(r_partial.data["code"], "TIMEOUT")
+        self.assertTrue(t_partial.closed)
+        self.assertLess(elapsed_p, 0.45)
+
+        # 3. Late response completes after timeout but is discarded by generation guard
+        t_late = BlockingStreamTransport(mode="late_reply", delay_s=0.25)
+        a_late = DotNetIpcCadAdapter(
+            r"\\.\pipe\gaumine-cad-v1-late",
+            transport=t_late,
+            timeouts={"cad.ping": 0.08},
+        )
+        r_late = a_late.connect()
+        self.assertFalse(r_late.ok)
+        self.assertEqual(r_late.data["code"], "TIMEOUT")
+        self.assertFalse(a_late.is_connected())
+        self.assertTrue(t_late.late_completed.wait(timeout=0.5))
+        self.assertFalse(a_late.is_connected())
+
     def test_timeout_disconnect_malformed_protocol_and_acad_busy(self) -> None:
-        # Disconnect during connect
         t_disc = FakePipeTransport(_make_standard_handler())
         t_disc.open_error = IpcBridgeError("PIPE_CONNECT_FAILED", "no pipe")
         a_disc = DotNetIpcCadAdapter(r"\\.\pipe\gaumine-cad-v1-d", transport=t_disc)
         self.assertFalse(a_disc.connect().ok)
 
-        # Timeout disconnects cleanly
         def handle_timeout(req: dict[str, Any]) -> dict[str, Any]:
             if req["method"] == "cad.ping":
                 return _make_standard_handler()(req)
@@ -273,7 +406,6 @@ class TestDotNetIpcCadAdapter(unittest.TestCase):
         self.assertEqual(ctx_to.exception.code, "TIMEOUT")
         self.assertFalse(a_to.is_connected())
 
-        # Malformed JSON
         def handle_bad(req: dict[str, Any]) -> bytes:
             return b"{not-json"
 
@@ -282,7 +414,6 @@ class TestDotNetIpcCadAdapter(unittest.TestCase):
         self.assertFalse(r_bad.ok)
         self.assertEqual(r_bad.data["code"], "MALFORMED_JSON")
 
-        # Protocol mismatch
         def handle_ver(req: dict[str, Any]) -> dict[str, Any]:
             r = _make_standard_handler()(req)
             r["protocol_version"] = "9.9"
@@ -293,7 +424,6 @@ class TestDotNetIpcCadAdapter(unittest.TestCase):
         self.assertFalse(r_ver.ok)
         self.assertEqual(r_ver.data["code"], "PROTOCOL_MISMATCH")
 
-        # AutoCAD busy
         def handle_busy(req: dict[str, Any]) -> dict[str, Any]:
             if req["method"] == "cad.ping":
                 return _make_standard_handler()(req)

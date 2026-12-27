@@ -24,6 +24,8 @@ public static class BridgeConstants
     public const int ErrNoActiveDocument = -32014;
     public const int ErrAcadBusy = -32020;
     public const int ErrPayloadTooLarge = -32021;
+    public const int ErrUiThreadUnavailable = -32022;
+    public const int ErrRequestExpired = -32023;
     public const int ErrInternal = -32603;
 }
 
@@ -122,6 +124,16 @@ public sealed class CadBridgeException : Exception
     }
 }
 
+/// <summary>
+/// Marshals AutoCAD API work strictly onto the AutoCAD main UI thread with deadline checks.
+/// Never executes directly on a background pipe thread when UI context is unavailable.
+/// </summary>
+public interface IUiThreadDispatcher
+{
+    bool IsAvailable { get; }
+    T Invoke<T>(Func<T> action, TimeSpan timeout);
+}
+
 public interface ICadReadProvider
 {
     string SessionId { get; }
@@ -129,7 +141,7 @@ public interface ICadReadProvider
     string AcadVersion { get; }
 
     PingResult Ping();
-    DrawingStateResult GetDrawingState(string? expectedDocumentId);
-    BlockCountResult CountBlocks(string? expectedDocumentId, string? blockNameFilter);
-    LengthSummaryResult SumLengthsByLayer(string? expectedDocumentId, string? layerFilter);
+    DrawingStateResult GetDrawingState(string expectedDocumentId);
+    BlockCountResult CountBlocks(string expectedDocumentId, string? blockNameFilter);
+    LengthSummaryResult SumLengthsByLayer(string expectedDocumentId, string? layerFilter);
 }

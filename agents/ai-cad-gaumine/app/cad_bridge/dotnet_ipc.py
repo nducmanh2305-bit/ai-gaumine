@@ -2,13 +2,17 @@
 
 Standalone V0 adapter designed for the Gaumine.CadBridge (.NET 10 / AutoCAD 2027.1)
 plugin. Enforces strict read-only L0 access, session/document identity checks,
-INSUNITS preservation, and NEVER falls back to COM or fakes write success.
+deadline-enforced I/O timeouts, INSUNITS safety (single mm conversion; unknown
+units strictly rejected), and NEVER falls back to COM or fakes write success.
 """
 
 from __future__ import annotations
 
 import json
+import queue
 import sys
+import threading
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -53,6 +57,7 @@ INSUNITS_MAP: dict[int, tuple[str, float | None]] = {
 }
 
 DEFAULT_TIMEOUTS: dict[str, float] = {
+    "connect": 2.0,
     "cad.ping": 3.0,
     "cad.get_drawing_state": 5.0,
     "cad.count_blocks": 15.0,
@@ -70,12 +75,12 @@ class IpcBridgeError(RuntimeError):
 
 
 class UnitUnknownError(IpcBridgeError):
-    """Raised when INSUNITS is 0/unrecognized and caller requests mm interpretation."""
+    """Raised when INSUNITS is missing, 0, or unrecognized when mm is required."""
 
-    def __init__(self, insunits: int) -> None:
+    def __init__(self, insunits: int | None) -> None:
         super().__init__(
             "UNIT_UNKNOWN",
-            f"INSUNITS={insunits} chưa xác định (UNKNOWN); chặn quy đổi sang mm.",
+            f"INSUNITS={insunits!r} chưa xác định (UNKNOWN); chặn quy đổi sang mm.",
         )
 
 
@@ -83,29 +88,56 @@ class UnitUnknownError(IpcBridgeError):
 class UnitMetadata:
     """Drawing unit metadata returned alongside read results."""
 
-    insunits: int
+    insunits: int | None
     unit_name: str
     unit_status: str  # "KNOWN" | "UNKNOWN"
     factor_to_mm: float | None
 
 
-def resolve_unit_metadata(insunits: int) -> UnitMetadata:
+def resolve_unit_metadata(insunits: Any) -> UnitMetadata:
     """Resolve AutoCAD INSUNITS code without ever assuming unknown units are mm."""
-    info = INSUNITS_MAP.get(int(insunits))
+    if insunits is None or isinstance(insunits, bool):
+        return UnitMetadata(insunits=None, unit_name="Unknown", unit_status="UNKNOWN", factor_to_mm=None)
+    try:
+        code = int(insunits)
+    except (TypeError, ValueError):
+        return UnitMetadata(insunits=None, unit_name="Unknown", unit_status="UNKNOWN", factor_to_mm=None)
+
+    info = INSUNITS_MAP.get(code)
     if info is None or info[1] is None:
         name = info[0] if info is not None else "Unknown"
         return UnitMetadata(
-            insunits=int(insunits),
+            insunits=code,
             unit_name=name,
             unit_status="UNKNOWN",
             factor_to_mm=None,
         )
     return UnitMetadata(
-        insunits=int(insunits),
+        insunits=code,
         unit_name=info[0],
         unit_status="KNOWN",
         factor_to_mm=info[1],
     )
+
+
+def normalize_lengths_to_mm(
+    raw_items: list[LengthSummary], unit_info: UnitMetadata
+) -> list[LengthSummary]:
+    """Convert raw drawing-unit lengths to millimeters exactly once.
+
+    Raises UnitUnknownError before constructing any LengthSummary if units are UNKNOWN.
+    """
+    if unit_info.unit_status != "KNOWN" or unit_info.factor_to_mm is None:
+        raise UnitUnknownError(unit_info.insunits)
+    factor = unit_info.factor_to_mm
+    return [
+        LengthSummary(
+            layer=item.layer,
+            entity_count=item.entity_count,
+            total_length=round(item.total_length * factor, 2),
+        )
+        for item in raw_items
+    ]
 
 
 class PipeTransport(Protocol):
@@ -116,11 +148,83 @@ class PipeTransport(Protocol):
     def send_and_receive(self, payload_line: bytes, timeout: float) -> bytes: ...
 
 
+class DeadlineLineExecutor:
+    """Enforces real wall-clock deadlines for blocking open/write/read I/O.
+
+    On timeout, calls `on_cancel()` (closing the underlying pipe handle so blocked
+    I/O unwinds), marks the call token expired, and discards any late response.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._generation = 0
+
+    def run(
+        self,
+        timeout: float,
+        fn: Any,
+        on_cancel: Any,
+    ) -> Any:
+        if timeout <= 0:
+            raise IpcBridgeError("TIMEOUT", f"Thời hạn timeout không hợp lệ: {timeout}s.")
+        with self._lock:
+            self._generation += 1
+            my_gen = self._generation
+
+        result_q: queue.Queue[tuple[bool, Any, int]] = queue.Queue(maxsize=1)
+
+        def worker() -> None:
+            try:
+                value = fn()
+                result_q.put((True, value, my_gen))
+            except Exception as exc:  # noqa: BLE001
+                result_q.put((False, exc, my_gen))
+
+        t = threading.Thread(target=worker, daemon=True, name="gaumine-ipc-io")
+        t.start()
+        deadline = time.monotonic() + timeout
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise queue.Empty
+                ok, value, gen = result_q.get(timeout=remaining)
+                # Discard any stale response belonging to a previous timed-out generation
+                if gen != my_gen:
+                    continue
+                if ok:
+                    return value
+                if isinstance(value, IpcBridgeError):
+                    raise value
+                raise IpcBridgeError("PIPE_DISCONNECTED", f"Lỗi I/O Named Pipe: {value}") from value
+        except queue.Empty as exc:
+            with self._lock:
+                # Bump generation so late completion from worker is permanently discarded
+                self._generation += 1
+            try:
+                on_cancel()
+            except Exception:  # noqa: BLE001
+                pass
+            raise IpcBridgeError(
+                "TIMEOUT", f"Quá thời gian chờ phản hồi Named Pipe ({timeout:.2f}s)."
+            ) from exc
+
+
 class WindowsNamedPipeTransport:
-    """Local Windows Named Pipe client transport (\\.\pipe\...)."""
+    r"""Local Windows Named Pipe client transport (\\.\pipe\...)."""
 
     def __init__(self) -> None:
         self._handle: Any = None
+        self._executor = DeadlineLineExecutor()
+        self._handle_lock = threading.Lock()
+
+    def _set_handle(self, handle: Any) -> None:
+        with self._handle_lock:
+            self._handle = handle
+
+    def _get_handle(self) -> Any:
+        with self._handle_lock:
+            return self._handle
 
     def open(self, pipe_name: str, timeout: float) -> None:
         if sys.platform != "win32":
@@ -133,47 +237,82 @@ class WindowsNamedPipeTransport:
                 "INVALID_PIPE_NAME",
                 f"Tên Named Pipe không hợp lệ: {pipe_name}",
             )
+
+        def _do_open() -> Any:
+            return open(pipe_name, "r+b", buffering=0)
+
         try:
-            self._handle = open(pipe_name, "r+b", buffering=0)
+            handle = self._executor.run(timeout, _do_open, on_cancel=self.close)
+        except IpcBridgeError:
+            self.close()
+            raise
         except OSError as exc:
             raise IpcBridgeError(
                 "PIPE_CONNECT_FAILED",
                 f"Không thể kết nối Named Pipe '{pipe_name}': {exc}",
             ) from exc
+        self._set_handle(handle)
 
     def close(self) -> None:
-        if self._handle is not None:
+        with self._handle_lock:
+            h = self._handle
+            self._handle = None
+        if h is not None:
             try:
-                self._handle.close()
+                h.close()
             except OSError:
                 pass
-            self._handle = None
 
     def send_and_receive(self, payload_line: bytes, timeout: float) -> bytes:
-        if self._handle is None:
+        handle = self._get_handle()
+        if handle is None:
             raise IpcBridgeError("PIPE_DISCONNECTED", "Named Pipe chưa mở hoặc đã đóng.")
+
+        def _do_io() -> bytes:
+            try:
+                handle.write(payload_line + b"\n")
+                handle.flush()
+                chunks = bytearray()
+                while True:
+                    byte = handle.read(1)
+                    if not byte:
+                        raise IpcBridgeError(
+                            "PIPE_DISCONNECTED",
+                            "Server Named Pipe đã đóng kết nối trước khi gửi hết dòng.",
+                        )
+                    if byte == b"\n":
+                        break
+                    chunks.extend(byte)
+                    if len(chunks) > MAX_MESSAGE_BYTES:
+                        raise IpcBridgeError(
+                            "PAYLOAD_TOO_LARGE",
+                            "Phản hồi vượt quá giới hạn 10 MB.",
+                        )
+                return bytes(chunks).rstrip(b"\r")
+            except IpcBridgeError:
+                raise
+            except OSError as exc:
+                raise IpcBridgeError(
+                    "PIPE_DISCONNECTED", f"Mất kết nối Named Pipe: {exc}"
+                ) from exc
+
         try:
-            self._handle.write(payload_line + b"\n")
-            self._handle.flush()
-            raw = self._handle.readline(MAX_MESSAGE_BYTES + 1)
-        except TimeoutError as exc:
-            raise IpcBridgeError("TIMEOUT", f"Quá thời gian chờ phản hồi ({timeout}s).") from exc
-        except OSError as exc:
-            self.close()
-            raise IpcBridgeError("PIPE_DISCONNECTED", f"Mất kết nối Named Pipe: {exc}") from exc
-        if not raw:
-            self.close()
-            raise IpcBridgeError("PIPE_DISCONNECTED", "Server Named Pipe đã đóng kết nối.")
-        if len(raw) > MAX_MESSAGE_BYTES:
-            raise IpcBridgeError("PAYLOAD_TOO_LARGE", "Phản hồi vượt quá giới hạn 10 MB.")
-        return raw.rstrip(b"\r\n")
+            return self._executor.run(timeout, _do_io, on_cancel=self.close)
+        except IpcBridgeError as exc:
+            if exc.code in ("PIPE_DISCONNECTED", "TIMEOUT"):
+                self.close()
+            raise
 
 
 class DotNetIpcCadAdapter(CadAdapter):
     """Read-only L0 CadAdapter communicating with Gaumine.CadBridge via JSON-RPC 2.0.
 
-    All mutating/raw/interactive methods are explicitly rejected and NEVER fall
-    back to Win32 COM or simulate success.
+    - Strictly enforces L0 read-only allowlist (4 commands).
+    - Requires valid non-empty session_id on handshake and both session_id &
+      document_id on every drawing-read request and response.
+    - Normalizes `sum_lengths_by_layer()` to mm exactly once by default,
+      blocking missing/0/unknown INSUNITS with UnitUnknownError.
+    - Never falls back to Win32 COM or fakes write success.
     """
 
     def __init__(
@@ -181,7 +320,7 @@ class DotNetIpcCadAdapter(CadAdapter):
         pipe_name: str,
         transport: PipeTransport | None = None,
         timeouts: dict[str, float] | None = None,
-        strict_units: bool = False,
+        strict_units: bool = True,
     ) -> None:
         self._pipe_name = pipe_name
         self._transport: PipeTransport = transport or WindowsNamedPipeTransport()
@@ -195,7 +334,7 @@ class DotNetIpcCadAdapter(CadAdapter):
         self._document_id: str | None = None
         self._process_id: int | None = None
         self._acad_version: str = ""
-        self._last_unit_info: UnitMetadata = resolve_unit_metadata(0)
+        self._last_unit_info: UnitMetadata = resolve_unit_metadata(None)
         self._last_error: str = ""
 
     @property
@@ -226,6 +365,12 @@ class DotNetIpcCadAdapter(CadAdapter):
             data={"code": code, "method": method_name, "backend": "dotnet_ipc_v0_ro"},
         )
 
+    @staticmethod
+    def _require_non_empty_str(value: Any, code: str, label: str) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise IpcBridgeError(code, f"Thiếu hoặc rỗng '{label}'.")
+        return value.strip()
+
     def _call_rpc(
         self,
         method: str,
@@ -248,10 +393,17 @@ class DotNetIpcCadAdapter(CadAdapter):
             "method": method,
             "params": params or {},
         }
-        if self._session_id is not None:
-            req["session_id"] = self._session_id
-        if require_doc_id and self._document_id is not None:
-            req["document_id"] = self._document_id
+
+        if method != "cad.ping":
+            req_session = self._require_non_empty_str(
+                self._session_id, "SESSION_MISSING", "session_id"
+            )
+            req["session_id"] = req_session
+        if require_doc_id:
+            req_doc = self._require_non_empty_str(
+                self._document_id, "DOC_ID_MISSING", "document_id"
+            )
+            req["document_id"] = req_doc
 
         encoded = json.dumps(req, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if len(encoded) > MAX_MESSAGE_BYTES:
@@ -302,27 +454,27 @@ class DotNetIpcCadAdapter(CadAdapter):
         if not isinstance(result, dict):
             raise IpcBridgeError("MALFORMED_JSON", "Trường 'result' phải là object.")
 
-        # Enforce session_id stability after handshake
-        resp_session = result.get("session_id")
-        if self._session_id is not None and resp_session and resp_session != self._session_id:
+        # Validate session_id strictly on EVERY response (including handshake)
+        resp_session = self._require_non_empty_str(
+            result.get("session_id"), "SESSION_MISSING", "result.session_id"
+        )
+        if method != "cad.ping" and resp_session != self._session_id:
             self._connected = False
             raise IpcBridgeError(
                 "SESSION_MISMATCH",
                 f"Phiên AutoCAD đã thay đổi ({self._session_id} != {resp_session}).",
             )
 
-        # Enforce document_id stability for drawing reads
-        resp_doc = result.get("document_id")
-        if (
-            require_doc_id
-            and self._document_id is not None
-            and resp_doc is not None
-            and resp_doc != self._document_id
-        ):
-            raise IpcBridgeError(
-                "DOC_MISMATCH",
-                f"Bản vẽ đang active đã đổi ({self._document_id} != {resp_doc}). Hãy kết nối lại.",
+        # Validate document_id strictly on EVERY drawing read response
+        if require_doc_id:
+            resp_doc = self._require_non_empty_str(
+                result.get("document_id"), "DOC_ID_MISSING", "result.document_id"
             )
+            if resp_doc != self._document_id:
+                raise IpcBridgeError(
+                    "DOC_MISMATCH",
+                    f"Bản vẽ đang active đã đổi ({self._document_id} != {resp_doc}). Hãy kết nối lại.",
+                )
 
         self._last_error = ""
         return result
@@ -331,7 +483,7 @@ class DotNetIpcCadAdapter(CadAdapter):
 
     def connect(self) -> ActionResult:
         try:
-            self._transport.open(self._pipe_name, timeout=self._timeouts.get("cad.ping", 3.0))
+            self._transport.open(self._pipe_name, timeout=self._timeouts.get("connect", 2.0))
             self._connected = False
             self._session_id = None
             self._document_id = None
@@ -343,16 +495,18 @@ class DotNetIpcCadAdapter(CadAdapter):
                     message="[UNSAFE_SERVER] Plugin C# không ở chế độ read_only L0.",
                     data={"code": "UNSAFE_SERVER"},
                 )
-            self._session_id = str(result.get("session_id", ""))
-            if not self._session_id:
-                self._transport.close()
-                return ActionResult(
-                    ok=False,
-                    message="[INVALID_HANDSHAKE] Thiếu session_id từ cad.ping.",
-                    data={"code": "INVALID_HANDSHAKE"},
+            session_id = self._require_non_empty_str(
+                result.get("session_id"), "INVALID_HANDSHAKE", "session_id"
+            )
+            raw_doc_id = result.get("document_id")
+            if raw_doc_id is None:
+                doc_id = None
+            else:
+                doc_id = self._require_non_empty_str(
+                    raw_doc_id, "INVALID_HANDSHAKE", "document_id"
                 )
-            doc_id = result.get("document_id")
-            self._document_id = str(doc_id) if doc_id else None
+            self._session_id = session_id
+            self._document_id = doc_id
             self._process_id = int(result["process_id"]) if "process_id" in result else None
             self._acad_version = str(result.get("acad_version", ""))
             self._connected = True
@@ -387,8 +541,7 @@ class DotNetIpcCadAdapter(CadAdapter):
         return self._connected
 
     def _update_units(self, result: dict[str, Any]) -> UnitMetadata:
-        insunits = int(result.get("insunits", 0))
-        meta = resolve_unit_metadata(insunits)
+        meta = resolve_unit_metadata(result.get("insunits"))
         self._last_unit_info = meta
         return meta
 
@@ -396,10 +549,8 @@ class DotNetIpcCadAdapter(CadAdapter):
         if not self._connected:
             return DrawingState(connected=False)
         try:
-            result = self._call_rpc("cad.get_drawing_state", {})
+            result = self._call_rpc("cad.get_drawing_state", {}, require_doc_id=True)
             self._update_units(result)
-            if self._document_id is None and result.get("document_id"):
-                self._document_id = str(result["document_id"])
             layers = [
                 LayerInfo(
                     name=str(item["name"]),
@@ -428,31 +579,25 @@ class DotNetIpcCadAdapter(CadAdapter):
         params: dict[str, Any] = {}
         if block_name_filter is not None:
             params["block_name_filter"] = block_name_filter
-        result = self._call_rpc("cad.count_blocks", params)
+        result = self._call_rpc("cad.count_blocks", params, require_doc_id=True)
         self._update_units(result)
         return [
             BlockCount(name=str(item["name"]), count=int(item["count"]))
             for item in result.get("blocks", [])
         ]
 
-    def sum_lengths_by_layer(self, layer_filter: str | None = None) -> list[LengthSummary]:
-        """Return raw drawing-unit lengths per layer.
-
-        Note: CadAdapter's LengthSummary dataclass has no unit/status fields.
-        Caller can inspect `adapter.last_unit_info` or use `sum_lengths_by_layer_mm()`
-        when normalized millimeter values are required. If `strict_units=True` and
-        INSUNITS is unknown (0 or unrecognized), raises UnitUnknownError.
-        """
+    def sum_lengths_by_layer_raw(
+        self, layer_filter: str | None = None
+    ) -> tuple[UnitMetadata, list[LengthSummary]]:
+        """Return explicit (UnitMetadata, raw drawing-unit LengthSummary list)."""
         if not self._connected:
             raise IpcBridgeError("NOT_CONNECTED", "Chưa kết nối tới cầu nối .NET IPC.")
         params: dict[str, Any] = {}
         if layer_filter is not None:
             params["layer_filter"] = layer_filter
-        result = self._call_rpc("cad.sum_lengths_by_layer", params)
+        result = self._call_rpc("cad.sum_lengths_by_layer", params, require_doc_id=True)
         meta = self._update_units(result)
-        if self._strict_units and meta.unit_status != "KNOWN":
-            raise UnitUnknownError(meta.insunits)
-        return [
+        raw_items = [
             LengthSummary(
                 layer=str(item["layer"]),
                 entity_count=int(item["entity_count"]),
@@ -460,22 +605,26 @@ class DotNetIpcCadAdapter(CadAdapter):
             )
             for item in result.get("lengths", [])
         ]
+        return meta, raw_items
+
+    def sum_lengths_by_layer(self, layer_filter: str | None = None) -> list[LengthSummary]:
+        """Return layer lengths normalized to mm exactly once (strict by default).
+
+        Existing callers of CadAdapter assume LengthSummary values are in mm.
+        When `strict_units=True` (default), missing/0/unknown INSUNITS raises
+        UnitUnknownError before returning any LengthSummary.
+        """
+        meta, raw_items = self.sum_lengths_by_layer_raw(layer_filter=layer_filter)
+        if self._strict_units:
+            return normalize_lengths_to_mm(raw_items, meta)
+        if meta.unit_status != "KNOWN":
+            raise UnitUnknownError(meta.insunits)
+        return normalize_lengths_to_mm(raw_items, meta)
 
     def sum_lengths_by_layer_mm(self, layer_filter: str | None = None) -> list[LengthSummary]:
-        """Return lengths converted to mm; strictly blocks UNKNOWN INSUNITS."""
-        raw_items = self.sum_lengths_by_layer(layer_filter=layer_filter)
-        meta = self._last_unit_info
-        if meta.unit_status != "KNOWN" or meta.factor_to_mm is None:
-            raise UnitUnknownError(meta.insunits)
-        factor = meta.factor_to_mm
-        return [
-            LengthSummary(
-                layer=item.layer,
-                entity_count=item.entity_count,
-                total_length=round(item.total_length * factor, 2),
-            )
-            for item in raw_items
-        ]
+        """Explicit alias returning millimeter-normalized lengths (single conversion)."""
+        meta, raw_items = self.sum_lengths_by_layer_raw(layer_filter=layer_filter)
+        return normalize_lengths_to_mm(raw_items, meta)
 
     # --- Blocked / Unsupported Methods (NO COM fallback, NO fake success) ---
 
