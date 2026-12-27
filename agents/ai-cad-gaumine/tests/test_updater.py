@@ -38,6 +38,30 @@ class TestUpdater(unittest.TestCase):
             )
             self.assertTrue((target_dir / ".venv" / "keep.txt").exists())
 
+    def test_ensure_desktop_shortcut_creates_bat_once(self) -> None:
+        from app.updater import ensure_desktop_shortcut
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            agent_dir = tmp_path / "agent"
+            desktop_dir = tmp_path / "Desktop"
+            agent_dir.mkdir()
+            desktop_dir.mkdir()
+
+            created = ensure_desktop_shortcut(agent_dir, desktop_dir)
+            self.assertIsNotNone(created)
+            assert created is not None
+            self.assertTrue(created.exists())
+            text = created.read_text(encoding="utf-8")
+            self.assertIn("app.main", text)
+            self.assertIn(str(agent_dir.resolve()), text)
+
+            # Should not overwrite existing shortcut
+            created.write_text("custom", encoding="utf-8")
+            again = ensure_desktop_shortcut(agent_dir, desktop_dir)
+            self.assertEqual(again, created)
+            self.assertEqual(created.read_text(encoding="utf-8"), "custom")
+
 
 if __name__ == "__main__":
     unittest.main()

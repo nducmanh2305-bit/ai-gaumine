@@ -18,6 +18,13 @@ def create_cad_adapter(config: AppConfig) -> CadAdapter:
 
 
 def main() -> None:
+    if sys.platform == "win32":
+        from app.updater import ensure_desktop_shortcut
+
+        try:
+            ensure_desktop_shortcut()
+        except Exception:  # noqa: BLE001
+            pass
     config = AppConfig()
     cad = create_cad_adapter(config)
     launch_app(cad=cad, config=config)

@@ -59,11 +59,40 @@ def apply_zip_update(zip_path: Path, target_agent_dir: Path) -> UpdateResult:
         )
 
 
+def ensure_desktop_shortcut(
+    target_agent_dir: Path | None = None,
+    desktop_dir: Path | None = None,
+) -> Path | None:
+    """Create a Desktop .bat launcher if neither .lnk nor .bat exists yet."""
+    agent_dir = (target_agent_dir or Path(__file__).resolve().parent.parent).resolve()
+    desktop = desktop_dir or (Path.home() / "Desktop")
+    if not desktop.exists():
+        return None
+    lnk_path = desktop / "AI CAD Gaumine.lnk"
+    bat_path = desktop / "AI CAD Gaumine.bat"
+    if lnk_path.exists() or bat_path.exists():
+        return lnk_path if lnk_path.exists() else bat_path
+    pyw = agent_dir / ".venv" / "Scripts" / "pythonw.exe"
+    content = (
+        "@echo off\r\n"
+        f'cd /d "{agent_dir}"\r\n'
+        f'if exist "{pyw}" (\r\n'
+        f'    start "" "{pyw}" -m app.main\r\n'
+        ") else (\r\n"
+        '    start "" pythonw -m app.main\r\n'
+        ")\r\n"
+    )
+    bat_path.write_text(content, encoding="utf-8")
+    return bat_path
+
+
 def update_from_github(
     target_agent_dir: Path | None = None,
     zip_url: str = GITHUB_ZIP_URL,
 ) -> UpdateResult:
     """Download latest branch archive from GitHub and apply it locally."""
+    import sys
+
     import httpx  # type: ignore[import-untyped]
 
     agent_dir = target_agent_dir or Path(__file__).resolve().parent.parent
@@ -77,6 +106,11 @@ def update_from_github(
                 with zip_path.open("wb") as f:
                     for chunk in resp.iter_bytes(chunk_size=65536):
                         f.write(chunk)
-            return apply_zip_update(zip_path, agent_dir)
+            res = apply_zip_update(zip_path, agent_dir)
+            if res.ok and sys.platform == "win32":
+                shortcut = ensure_desktop_shortcut(agent_dir)
+                if shortcut is not None:
+                    res.message += f" (Đã đảm bảo lối tắt: {shortcut.name})"
+            return res
     except Exception as exc:  # noqa: BLE001
         return UpdateResult(ok=False, message=f"Lỗi cập nhật từ GitHub: {exc}")
