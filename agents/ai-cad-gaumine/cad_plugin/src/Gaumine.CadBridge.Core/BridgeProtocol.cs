@@ -1,0 +1,135 @@
+namespace Gaumine.CadBridge.Core;
+
+public static class BridgeConstants
+{
+    public const string ProtocolVersion = "1.0";
+    public const int MaxMessageBytes = 10 * 1024 * 1024; // 10 MB
+
+    public static readonly HashSet<string> AllowedMethods = new(StringComparer.Ordinal)
+    {
+        "cad.ping",
+        "cad.get_drawing_state",
+        "cad.count_blocks",
+        "cad.sum_lengths_by_layer",
+    };
+
+    // JSON-RPC error codes
+    public const int ErrParseError = -32700;
+    public const int ErrInvalidRequest = -32600;
+    public const int ErrMethodNotFound = -32601;
+    public const int ErrReadOnlyV0 = -32010;
+    public const int ErrProtocolMismatch = -32011;
+    public const int ErrSessionMismatch = -32012;
+    public const int ErrDocMismatch = -32013;
+    public const int ErrNoActiveDocument = -32014;
+    public const int ErrAcadBusy = -32020;
+    public const int ErrPayloadTooLarge = -32021;
+    public const int ErrInternal = -32603;
+}
+
+public sealed record UnitInfo(
+    int Insunits,
+    string UnitName,
+    string UnitStatus,
+    double? FactorToMm
+);
+
+public static class InsunitsHelper
+{
+    private static readonly Dictionary<int, (string Name, double? FactorToMm)> Map = new()
+    {
+        [0] = ("Unitless", null),
+        [1] = ("Inches", 25.4),
+        [2] = ("Feet", 304.8),
+        [3] = ("Miles", 1_609_344.0),
+        [4] = ("Millimeters", 1.0),
+        [5] = ("Centimeters", 10.0),
+        [6] = ("Meters", 1000.0),
+        [7] = ("Kilometers", 1_000_000.0),
+        [8] = ("Microinches", 0.0000254),
+        [9] = ("Mils", 0.0254),
+        [10] = ("Yards", 914.4),
+        [14] = ("Decimeters", 100.0),
+    };
+
+    /// <summary>
+    /// Resolve AutoCAD INSUNITS without ever assuming unknown units are millimeters.
+    /// </summary>
+    public static UnitInfo Resolve(int insunits)
+    {
+        if (Map.TryGetValue(insunits, out var info) && info.FactorToMm is not null)
+        {
+            return new UnitInfo(insunits, info.Name, "KNOWN", info.FactorToMm);
+        }
+        var name = Map.TryGetValue(insunits, out var fallback) ? fallback.Name : "Unknown";
+        return new UnitInfo(insunits, name, "UNKNOWN", null);
+    }
+}
+
+public sealed record LayerDto(string Name, int ColorIndex, bool IsOn, bool IsFrozen);
+public sealed record BlockCountDto(string Name, int Count);
+public sealed record LengthSummaryDto(string Layer, int EntityCount, double TotalLength);
+
+public sealed record PingResult(
+    string SessionId,
+    string? DocumentId,
+    int ProcessId,
+    string AcadVersion,
+    bool ReadOnly
+);
+
+public sealed record DrawingStateResult(
+    string SessionId,
+    string DocumentId,
+    string DrawingName,
+    string ActiveLayer,
+    int Insunits,
+    string UnitName,
+    string UnitStatus,
+    IReadOnlyList<LayerDto> Layers,
+    IReadOnlyList<string> BlockNames,
+    int ModelspaceCount,
+    int SelectionCount
+);
+
+public sealed record BlockCountResult(
+    string SessionId,
+    string DocumentId,
+    int Insunits,
+    string UnitName,
+    string UnitStatus,
+    IReadOnlyList<BlockCountDto> Blocks
+);
+
+public sealed record LengthSummaryResult(
+    string SessionId,
+    string DocumentId,
+    int Insunits,
+    string UnitName,
+    string UnitStatus,
+    IReadOnlyList<LengthSummaryDto> Lengths
+);
+
+public sealed class CadBridgeException : Exception
+{
+    public int RpcCode { get; }
+    public string Code { get; }
+
+    public CadBridgeException(int rpcCode, string code, string message) : base(message)
+    {
+        RpcCode = rpcCode;
+        Code = code;
+    }
+}
+
+public interface ICadReadProvider
+{
+    string SessionId { get; }
+    int ProcessId { get; }
+    string AcadVersion { get; }
+
+    PingResult Ping();
+    DrawingStateResult GetDrawingState(string? expectedDocumentId);
+    BlockCountResult CountBlocks(string? expectedDocumentId, string? blockNameFilter);
+    LengthSummaryResult SumLengthsByLayer(string? expectedDocumentId, string? layerFilter);
+}
