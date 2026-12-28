@@ -21,6 +21,12 @@ public sealed class BridgeExtensionApp : IExtensionApplication
         var provider = new AutoCadReadProvider(uiDispatcher);
         _server = new NamedPipeBridgeServer(provider);
         _server.Start();
+        try
+        {
+            Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument?
+                .Editor.WriteMessage($"\n[GAUMINE IPC V2] Da nap thanh cong! Pipe: {_server.PipeName}\n");
+        }
+        catch { /* no active document yet */ }
     }
 
     public void Terminate()

@@ -47,15 +47,18 @@ public sealed class NamedPipeBridgeServer : IDisposable
         }
     }
 
+    public string PipeName => $@"\\.\pipe\{_pipeName}";
+
     private void WriteDiscoveryFile()
     {
         var payload = new
         {
-            pipe_name = $@"\\.\pipe\{_pipeName}",
+            pipe_name = PipeName,
             session_id = _provider.SessionId,
             process_id = _provider.ProcessId,
             acad_version = _provider.AcadVersion,
             protocol_version = BridgeConstants.ProtocolVersion,
+            build_tag = "v2",
             read_only = true,
         };
         File.WriteAllText(_discoveryPath, JsonSerializer.Serialize(payload), new UTF8Encoding(false));
