@@ -58,7 +58,7 @@ public sealed class NamedPipeBridgeServer : IDisposable
             process_id = _provider.ProcessId,
             acad_version = _provider.AcadVersion,
             protocol_version = BridgeConstants.ProtocolVersion,
-            build_tag = "v2",
+            build_tag = "v3",
             read_only = true,
         };
         File.WriteAllText(_discoveryPath, JsonSerializer.Serialize(payload), new UTF8Encoding(false));

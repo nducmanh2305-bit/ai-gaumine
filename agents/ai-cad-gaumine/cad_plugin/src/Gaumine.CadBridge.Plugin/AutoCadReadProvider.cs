@@ -1,9 +1,92 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Gaumine.CadBridge.Core;
 
 namespace Gaumine.CadBridge.Plugin;
+
+/// <summary>
+/// Marshals execution strictly onto AutoCAD's main UI thread via Application.Idle.
+/// Works even when SynchronizationContext.Current is null during NETLOAD Initialize().
+/// Enforces deadline expiry so expired requests never execute on AutoCAD's thread.
+/// </summary>
+public sealed class IdleUiThreadDispatcher : IUiThreadDispatcher, IDisposable
+{
+    private readonly ConcurrentQueue<Action> _queue = new();
+    private readonly int _uiThreadId;
+    private bool _disposed;
+
+    public bool IsAvailable => !_disposed;
+
+    public IdleUiThreadDispatcher(int uiThreadId)
+    {
+        _uiThreadId = uiThreadId;
+        Application.Idle += OnApplicationIdle;
+    }
+
+    private void OnApplicationIdle(object? sender, EventArgs e)
+    {
+        while (_queue.TryDequeue(out var work))
+        {
+            work();
+        }
+    }
+
+    public T Invoke<T>(Func<T> action, TimeSpan timeout)
+    {
+        if (_disposed)
+        {
+            throw new CadBridgeException(
+                BridgeConstants.ErrUiThreadUnavailable,
+                "UI_THREAD_UNAVAILABLE",
+                "IdleUiThreadDispatcher đã bị hủy.");
+        }
+
+        if (Environment.CurrentManagedThreadId == _uiThreadId)
+        {
+            return action();
+        }
+
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var expired = 0;
+
+        _queue.Enqueue(() =>
+        {
+            // Never run AutoCAD API if the request already expired while waiting
+            if (Volatile.Read(ref expired) != 0)
+            {
+                return;
+            }
+            try
+            {
+                tcs.TrySetResult(action());
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+        });
+
+        if (!tcs.Task.Wait(timeout))
+        {
+            Interlocked.Exchange(ref expired, 1);
+            throw new CadBridgeException(
+                BridgeConstants.ErrRequestExpired,
+                "REQUEST_EXPIRED",
+                $"Luồng chính AutoCAD bận hoặc quá thời hạn ({timeout.TotalSeconds:0.#}s); đã hủy thực thi.");
+        }
+
+        return tcs.Task.GetAwaiter().GetResult();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        Application.Idle -= OnApplicationIdle;
+    }
+}
 
 /// <summary>
 /// Marshals execution strictly onto the captured AutoCAD UI SynchronizationContext.
