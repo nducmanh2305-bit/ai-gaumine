@@ -78,6 +78,7 @@ public sealed class NamedPipeBridgeServer : IDisposable
 
     private async Task AcceptLoopAsync(CancellationToken ct)
     {
+        LogError($"AcceptLoop started for pipe '{_pipeName}'");
         while (!ct.IsCancellationRequested)
         {
             NamedPipeServerStream? server = null;
@@ -90,9 +91,11 @@ public sealed class NamedPipeBridgeServer : IDisposable
                     PipeTransmissionMode.Byte,
                     PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
+                LogError("NamedPipeServerStream created.");
                 _firstPipeReady.Set();
 
                 await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
+                LogError("Client connected.");
                 using var reader = new StreamReader(server, Encoding.UTF8, false, 4096, leaveOpen: true);
                 await using var writer = new StreamWriter(server, new UTF8Encoding(false), 4096, leaveOpen: true)
                 {
@@ -106,14 +109,17 @@ public sealed class NamedPipeBridgeServer : IDisposable
                     var response = _dispatcher.HandleLine(line);
                     await writer.WriteLineAsync(response).ConfigureAwait(false);
                 }
+                LogError("Client disconnected cleanly.");
             }
             catch (OperationCanceledException)
             {
+                LogError("AcceptLoop cancelled.");
                 break;
             }
-            catch (IOException)
+            catch (IOException ex)
             {
-                // Client disconnected; accept next connection cleanly.
+                LogError($"AcceptLoop IOException: {ex.Message}");
+                await Task.Delay(200, ct).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -129,10 +135,12 @@ public sealed class NamedPipeBridgeServer : IDisposable
                 }
             }
         }
+        LogError("AcceptLoop exited.");
     }
 
     public void Dispose()
     {
+        LogError("Dispose called.");
         _cts.Cancel();
         try { _listenTask?.Wait(TimeSpan.FromSeconds(1)); } catch { /* ignore shutdown timeout */ }
         try { if (File.Exists(_discoveryPath)) File.Delete(_discoveryPath); } catch { /* ignore cleanup */ }
