@@ -1,6 +1,4 @@
 using System.IO.Pipes;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Gaumine.CadBridge.Core;
@@ -8,7 +6,8 @@ using Gaumine.CadBridge.Core;
 namespace Gaumine.CadBridge.Plugin;
 
 /// <summary>
-/// Local Windows Named Pipe JSON-RPC 2.0 server restricted strictly to the current user SID.
+/// Local Windows Named Pipe JSON-RPC 2.0 server restricted strictly to the current user
+/// via PipeOptions.CurrentUserOnly. Logs fatal startup/loop errors to %LOCALAPPDATA%\Gaumine\.
 /// </summary>
 public sealed class NamedPipeBridgeServer : IDisposable
 {
@@ -16,7 +15,9 @@ public sealed class NamedPipeBridgeServer : IDisposable
     private readonly ICadReadProvider _provider;
     private readonly string _pipeName;
     private readonly string _discoveryPath;
+    private readonly string _logPath;
     private readonly CancellationTokenSource _cts = new();
+    private readonly ManualResetEventSlim _firstPipeReady = new(false);
     private Task? _listenTask;
 
     public NamedPipeBridgeServer(ICadReadProvider provider)
@@ -29,12 +30,21 @@ public sealed class NamedPipeBridgeServer : IDisposable
             "Gaumine");
         Directory.CreateDirectory(dir);
         _discoveryPath = Path.Combine(dir, $"bridge-session-{provider.ProcessId}.json");
+        _logPath = Path.Combine(dir, $"bridge-error-{provider.ProcessId}.log");
     }
 
     public void Start()
     {
-        WriteDiscoveryFile();
         _listenTask = Task.Run(() => AcceptLoopAsync(_cts.Token));
+        // Only publish discovery file once the first Named Pipe instance is created
+        if (_firstPipeReady.Wait(TimeSpan.FromSeconds(2)))
+        {
+            WriteDiscoveryFile();
+        }
+        else
+        {
+            LogError("Timed out waiting for NamedPipeServerStream creation.");
+        }
     }
 
     private void WriteDiscoveryFile()
@@ -51,29 +61,37 @@ public sealed class NamedPipeBridgeServer : IDisposable
         File.WriteAllText(_discoveryPath, JsonSerializer.Serialize(payload), new UTF8Encoding(false));
     }
 
+    private void LogError(string message)
+    {
+        try
+        {
+            File.AppendAllText(
+                _logPath,
+                $"[{DateTime.UtcNow:O}] {message}{Environment.NewLine}",
+                new UTF8Encoding(false));
+        }
+        catch
+        {
+            // never throw from error logger
+        }
+    }
+
     private async Task AcceptLoopAsync(CancellationToken ct)
     {
-        var currentUser = WindowsIdentity.GetCurrent().User!;
         while (!ct.IsCancellationRequested)
         {
-            var security = new PipeSecurity();
-            security.AddAccessRule(new PipeAccessRule(
-                currentUser,
-                PipeAccessRights.FullControl,
-                AccessControlType.Allow));
-
-            await using var server = NamedPipeServerStreamAcl.Create(
-                _pipeName,
-                PipeDirection.InOut,
-                1,
-                PipeTransmissionMode.Byte,
-                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly,
-                0,
-                0,
-                security);
-
+            NamedPipeServerStream? server = null;
             try
             {
+                server = new NamedPipeServerStream(
+                    _pipeName,
+                    PipeDirection.InOut,
+                    1,
+                    PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+
+                _firstPipeReady.Set();
+
                 await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
                 using var reader = new StreamReader(server, Encoding.UTF8, false, 4096, leaveOpen: true);
                 await using var writer = new StreamWriter(server, new UTF8Encoding(false), 4096, leaveOpen: true)
@@ -97,6 +115,19 @@ public sealed class NamedPipeBridgeServer : IDisposable
             {
                 // Client disconnected; accept next connection cleanly.
             }
+            catch (Exception ex)
+            {
+                LogError($"AcceptLoop exception: {ex}");
+                _firstPipeReady.Set();
+                break;
+            }
+            finally
+            {
+                if (server is not null)
+                {
+                    await server.DisposeAsync().ConfigureAwait(false);
+                }
+            }
         }
     }
 
@@ -105,6 +136,7 @@ public sealed class NamedPipeBridgeServer : IDisposable
         _cts.Cancel();
         try { _listenTask?.Wait(TimeSpan.FromSeconds(1)); } catch { /* ignore shutdown timeout */ }
         try { if (File.Exists(_discoveryPath)) File.Delete(_discoveryPath); } catch { /* ignore cleanup */ }
+        _firstPipeReady.Dispose();
         _cts.Dispose();
     }
 }
