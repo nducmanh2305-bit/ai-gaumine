@@ -16,7 +16,7 @@ public sealed class BridgeExtensionApp : IExtensionApplication
     public void Initialize()
     {
         var uiDispatcher = new SyncContextUiDispatcher(
-            SynchronizationContext.Current,
+            System.Threading.SynchronizationContext.Current,
             Environment.CurrentManagedThreadId);
         var provider = new AutoCadReadProvider(uiDispatcher);
         _server = new NamedPipeBridgeServer(provider);

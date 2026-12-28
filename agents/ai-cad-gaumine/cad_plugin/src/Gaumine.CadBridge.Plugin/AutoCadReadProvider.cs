@@ -281,7 +281,7 @@ public sealed class AutoCadReadProvider : ICadReadProvider
                 var layer = ent.Layer;
                 if (needle is not null && !layer.ToLowerInvariant().Contains(needle)) continue;
                 var cur = grouped.TryGetValue(layer, out var existing) ? existing : (0, 0.0);
-                grouped[layer] = (cur.Count + 1, cur.Total + len);
+                grouped[layer] = (cur.Item1 + 1, cur.Item2 + len);
             }
 
             tr.Commit();
