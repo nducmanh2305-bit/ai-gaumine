@@ -48,7 +48,7 @@ public sealed class NamedPipeBridgeServer : IDisposable
             protocol_version = BridgeConstants.ProtocolVersion,
             read_only = true,
         };
-        File.WriteAllText(_discoveryPath, JsonSerializer.Serialize(payload), Encoding.UTF8);
+        File.WriteAllText(_discoveryPath, JsonSerializer.Serialize(payload), new UTF8Encoding(false));
     }
 
     private async Task AcceptLoopAsync(CancellationToken ct)
