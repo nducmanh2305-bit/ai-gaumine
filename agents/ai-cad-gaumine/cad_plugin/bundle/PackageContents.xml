@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ApplicationPackage
+  SchemaVersion="1.0"
+  AutodeskProduct="AutoCAD"
+  ProductType="Application"
+  Name="Gaumine CadBridge"
+  AppVersion="0.1.0"
+  Description="AI CAD Gaumine Read-Only L0 Hybrid IPC Bridge (.NET 10 / AutoCAD 2027)"
+  Author="AI Gaumine"
+  ProductCode="{7E9A4B21-6C3D-4F8A-9E12-3B4A5C6D7E8F}"
+  UpgradeCode="{A1B2C3D4-E5F6-4789-9012-3456789ABCDE}">
+  <CompanyDetails Name="AI Gaumine" />
+  <Components Description="AutoCAD 2027 .NET 10 Plugin">
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD|AutoCAD*" SeriesMin="R26.0" SeriesMax="R26.9" />
+    <ComponentEntry
+      AppName="GaumineCadBridge"
+      Version="0.1.0"
+      ModuleName="./Contents/Gaumine.CadBridge.Plugin.dll"
+      AppDescription="Read-only L0 Named Pipe JSON-RPC 2.0 Bridge"
+      LoadOnAutoCADStartup="True" />
+  </Components>
+</ApplicationPackage>
