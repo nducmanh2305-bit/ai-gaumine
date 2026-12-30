@@ -343,3 +343,94 @@ def extract_pdf_page_images(
     )
 
 
+def remove_reference_file(name: str, store_dir: Path | None = None) -> bool:
+    """Remove a single file and its manifest entry from a reference store."""
+    base = store_dir or default_reference_dir()
+    target_name = Path(name).name
+    items = _load_manifest(base)
+    kept = [x for x in items if x.get("name") != target_name]
+    removed = len(kept) != len(items)
+    fp = base / target_name
+    if fp.is_file():
+        try:
+            fp.unlink()
+            removed = True
+        except OSError:
+            pass
+    _save_manifest(base, kept)
+    return removed
+
+
+def export_3dnt_brief(
+    project_name: str,
+    rooms: list[Any],
+    store_dir: Path,
+    concept_pkg: Any | None = None,
+    client_note: str = "",
+) -> Path:
+    """Generate a concise Markdown handoff brief (3dnt_brief.md) for the 3D artist."""
+    store_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+    lines = [
+        f"# BRIEF BÀN GIAO VẼ 3DNT — {project_name}",
+        f"- **Cập nhật:** {ts}",
+    ]
+    if client_note.strip():
+        lines.append(f"- **Ghi chú chung:** {client_note.strip()}")
+
+    lines.append("\n## 1. Diện tích & Hiện trạng (từ Tab 1)")
+    if rooms:
+        total_area = sum(float(getattr(r, "area_m2", 0.0)) for r in rooms)
+        lines.append(f"- **Số phòng:** {len(rooms)} | **Tổng diện tích:** {total_area:.1f} m²")
+        for r in rooms:
+            r_name = getattr(r, "name", "Phòng")
+            l_mm = float(getattr(r, "length_mm", 0.0))
+            w_mm = float(getattr(r, "width_mm", 0.0))
+            h_mm = float(getattr(r, "height_mm", 0.0))
+            area = float(getattr(r, "area_m2", 0.0))
+            note = str(getattr(r, "note", "")).strip()
+            suffix = f" ({note})" if note else ""
+            lines.append(f"  - **{r_name}:** {l_mm:.0f} × {w_mm:.0f} × {h_mm:.0f} mm ({area:.1f} m²){suffix}")
+    else:
+        lines.append("- *(Chưa có dữ liệu phòng từ Tab 1. Hiện trạng)*")
+
+    lines.append("\n## 2. Concept Base đã chốt (từ Tab 2)")
+    if concept_pkg is not None:
+        base_code = getattr(concept_pkg, "selected_base", "PA1")
+        version = getattr(concept_pkg, "version", "V1")
+        status = getattr(concept_pkg, "status", "DRAFT")
+        lines.append(f"- **Phiên bản:** {version} | **Phương án Base:** {base_code} | **Trạng thái:** {status}")
+        opts = getattr(concept_pkg, "options", [])
+        base_opt = next((o for o in opts if getattr(o, "code", "") == base_code), None)
+        if base_opt is not None:
+            lines.append(f"- **Tiêu đề:** {getattr(base_opt, 'title', '')}")
+            lines.append(f"- **Mặt bằng công năng:** {getattr(base_opt, 'functional_layout', '')}")
+            lines.append(f"- **Moodboard vật liệu:** {getattr(base_opt, 'moodboard_materials', '')}")
+        swatches = list(getattr(concept_pkg, "swatch_files", []) or [])
+        if swatches:
+            lines.append("- **Ảnh vật liệu (Swatch):**")
+            for sw in swatches:
+                lines.append(f"  - `{sw}`")
+        fb = str(getattr(concept_pkg, "client_feedback", "")).strip()
+        if fb:
+            lines.append(f"- **Lưu ý theo góp ý khách:** {fb}")
+    else:
+        lines.append("- *(Chưa chốt Concept Base ở Tab 2. Concept)*")
+
+    refs = list_references(store_dir)
+    lines.append(f"\n## 3. Checklist file tham chiếu 3DNT (`{store_dir.name}/`)")
+    if refs:
+        for it in refs:
+            note_txt = f" — {it['note']}" if it.get("note") else ""
+            lines.append(f"- [x] **[{it.get('kind')}]** `{it.get('name')}` ({it.get('size_kb')} KB){note_txt}")
+    else:
+        lines.append("- [ ] *(Chưa nạp file PDF 3DNT / SketchUp / Ảnh 3D nào)*")
+
+    lines.append("\n## 4. Hạng mục kiểm tra trước khi chuyển sang 4. Hồ sơ CAD")
+    lines.append("- [ ] Đã chốt cao độ trần & vị trí điều hòa (`DL`/`CS`/`OG`/`DN`)")
+    lines.append("- [ ] Đã xuất ảnh góc nhìn chính hoặc PDF 3DNT gửi khách duyệt")
+    lines.append("- [ ] Đã cập nhật ghi chú kỹ thuật vào `refs_3dnt/`")
+
+    out_path = store_dir / "3dnt_brief.md"
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return out_path

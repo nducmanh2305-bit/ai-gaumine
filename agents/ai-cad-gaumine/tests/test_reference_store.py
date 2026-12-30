@@ -100,6 +100,43 @@ class TestReferenceStore(unittest.TestCase):
                 self.assertEqual(list_miss, [])
                 self.assertIn("pypdf", msg_miss)
 
+    def test_remove_single_reference_and_export_3dnt_brief(self) -> None:
+        from app.concept import parse_concept_reply
+        from app.project import RoomMeasurement
+        from app.screen_context.reference_store import export_3dnt_brief, remove_reference_file
+
+        with tempfile.TemporaryDirectory() as src_tmp, tempfile.TemporaryDirectory() as store_tmp:
+            store = Path(store_tmp) / "refs_3dnt"
+            f1 = Path(src_tmp) / "phong_khach.jpg"
+            f1.write_bytes(b"\xff\xd8\xff\xd9")
+            f2 = Path(src_tmp) / "noi_that.skp"
+            f2.write_bytes(b"SKP")
+            add_reference_files([f1, f2], note="Tham chiếu phòng khách", store_dir=store)
+
+            self.assertTrue(remove_reference_file("phong_khach.jpg", store_dir=store))
+            self.assertFalse((store / "phong_khach.jpg").exists())
+            self.assertEqual([x["name"] for x in list_references(store_dir=store)], ["noi_that.skp"])
+
+            rooms = [RoomMeasurement(name="Phòng khách", length_mm=5000, width_mm=4000, height_mm=2800)]
+            pkg = parse_concept_reply("Phương án gỗ ấm", project_name="Nhà phố Q7", version="V2")
+            pkg.status = "APPROVED"
+            pkg.swatch_files = ["/tmp/go_soi.jpg"]
+            brief_p = export_3dnt_brief(
+                project_name="Nhà phố Q7",
+                rooms=rooms,
+                store_dir=store,
+                concept_pkg=pkg,
+                client_note="Ưu tiên ánh sáng 3000K",
+            )
+            self.assertTrue(brief_p.is_file())
+            txt = brief_p.read_text(encoding="utf-8")
+            self.assertIn("Phòng khách", txt)
+            self.assertIn("20.0 m²", txt)
+            self.assertIn("V2", txt)
+            self.assertIn("go_soi.jpg", txt)
+            self.assertIn("noi_that.skp", txt)
+            self.assertIn("Ưu tiên ánh sáng 3000K", txt)
+
 
 if __name__ == "__main__":
     unittest.main()
