@@ -51,24 +51,28 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
     rm_h_e = ctx.ctk.CTkEntry(rm_row, placeholder_text="Cao", width=55)
     rm_h_e.insert(0, "3000")
     rm_h_e.pack(side="left", padx=2)
-    rm_note_e = ctx.ctk.CTkEntry(rm_row, placeholder_text="Cửa đi/cửa sổ/hộp KT/cột/dầm")
+    rm_note_e = ctx.ctk.CTkEntry(rm_row, placeholder_text="Cửa đi/sổ, hkt 400x600, cột 220x400, dầm")
     rm_note_e.pack(side="left", fill="x", expand=True, padx=(2, 0))
 
     rm_opts_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
     rm_opts_row.pack(fill="x", padx=6, pady=(2, 2))
-    ctx.ctk.CTkLabel(rm_opts_row, text="Tường:", width=40, anchor="w").pack(side="left")
+    ctx.ctk.CTkLabel(rm_opts_row, text="T:", width=14, anchor="w").pack(side="left")
     wall_var = tk.StringVar(value="110")
-    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=wall_var, values=["110", "220"], width=58, height=26).pack(side="left", padx=(0, 4))
-    ctx.ctk.CTkLabel(rm_opts_row, text="Ghép:", width=34, anchor="w").pack(side="left")
+    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=wall_var, values=["110", "220"], width=52, height=26).pack(side="left", padx=(0, 3))
+    ctx.ctk.CTkLabel(rm_opts_row, text="Ghép:", width=32, anchor="w").pack(side="left")
     attach_map = {"Phải": "RIGHT", "Trái": "LEFT", "Trên": "TOP", "Dưới": "BOTTOM"}
     attach_var = tk.StringVar(value="Phải")
-    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=attach_var, values=list(attach_map.keys()), width=60, height=26).pack(side="left", padx=(0, 4))
-    ctx.ctk.CTkLabel(rm_opts_row, text="Cửa:", width=28, anchor="w").pack(side="left")
+    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=attach_var, values=list(attach_map.keys()), width=54, height=26).pack(side="left", padx=(0, 3))
+    ctx.ctk.CTkLabel(rm_opts_row, text="Mốc:", width=28, anchor="w").pack(side="left")
+    anchor_var = tk.StringVar(value="(Trước)")
+    anchor_menu = ctx.ctk.CTkOptionMenu(rm_opts_row, variable=anchor_var, values=["(Trước)"], width=82, height=26)
+    anchor_menu.pack(side="left", padx=(0, 3))
+    ctx.ctk.CTkLabel(rm_opts_row, text="Cửa:", width=26, anchor="w").pack(side="left")
     door_edge_var = tk.StringVar(value="Dưới")
-    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=door_edge_var, values=list(attach_map.keys()), width=58, height=26).pack(side="left", padx=(0, 4))
-    ctx.ctk.CTkLabel(rm_opts_row, text="Sổ:", width=22, anchor="w").pack(side="left")
+    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=door_edge_var, values=list(attach_map.keys()), width=52, height=26).pack(side="left", padx=(0, 3))
+    ctx.ctk.CTkLabel(rm_opts_row, text="Sổ:", width=20, anchor="w").pack(side="left")
     window_edge_var = tk.StringVar(value="Trên")
-    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=window_edge_var, values=list(attach_map.keys()), width=58, height=26).pack(side="left", padx=(0, 4))
+    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=window_edge_var, values=list(attach_map.keys()), width=52, height=26).pack(side="left", padx=(0, 2))
 
     def on_read_sketch() -> None:
         from tkinter import filedialog
@@ -178,6 +182,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         rm_len_e.delete(0, "end")
         rm_wid_e.delete(0, "end")
         rm_note_e.delete(0, "end")
+        anchor_var.set("(Trước)")
 
     def sync_project_fields() -> None:
         p_name = proj_name_entry.get().strip()
@@ -191,21 +196,34 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
             rooms_box.insert("end", "(Chưa có phòng nào. Nhập thông số hoặc bấm 'Đọc phác thảo'.)\n")
             room_pick_menu.configure(values=["(Chưa có phòng)"], state="disabled")
             room_pick_var.set("(Chưa có phòng)")
+            anchor_menu.configure(values=["(Trước)"])
+            anchor_var.set("(Trước)")
         else:
             total = sum(r.area_m2 for r in ctx.current_project.rooms)
             pick_labels: list[str] = []
+            anchor_values: list[str] = ["(Trước)"]
             for idx, r in enumerate(ctx.current_project.rooms, start=1):
                 note_txt = f" | {r.note}" if r.note else ""
-                pos_txt = f"T{r.wall_mm:.0f}•{r.attach_dir}" if idx > 1 else f"T{r.wall_mm:.0f}"
+                if idx > 1:
+                    anchor_txt = f"@{r.anchor_room}" if r.anchor_room else ""
+                    pos_txt = f"T{r.wall_mm:.0f}•{r.attach_dir}{anchor_txt}"
+                else:
+                    pos_txt = f"T{r.wall_mm:.0f}"
                 rooms_box.insert(
                     "end",
                     f"{idx}. {r.name}: {r.length_mm:.0f}×{r.width_mm:.0f}×{r.height_mm:.0f} ({r.area_m2:.1f}m²) [{pos_txt}]{note_txt}\n",
                 )
                 pick_labels.append(f"{idx}. {r.name}")
+                if r.name not in anchor_values:
+                    anchor_values.append(r.name)
             rooms_box.insert("end", f"→ Tổng: {total:.1f} m² | Ảnh hiện trạng: {len(ctx.current_project.site_photos)} file\n")
             cur_val = room_pick_var.get()
             room_pick_menu.configure(values=pick_labels, state="normal")
             room_pick_var.set(cur_val if cur_val in pick_labels else pick_labels[-1])
+            cur_anchor = anchor_var.get()
+            anchor_menu.configure(values=anchor_values)
+            if cur_anchor not in anchor_values:
+                anchor_var.set("(Trước)")
 
     def on_add_room() -> None:
         edit_i = editing_room_idx["i"]
@@ -221,6 +239,8 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         if length <= 0 or width <= 0:
             messagebox.showwarning("Sai kích thước", "Chiều Dài và Rộng phải lớn hơn 0.")
             return
+        raw_anchor = anchor_var.get().strip()
+        anchor_room = "" if (not raw_anchor or raw_anchor == "(Trước)" or raw_anchor == name) else raw_anchor
         room_obj = RoomMeasurement(
             name=name,
             length_mm=length,
@@ -231,6 +251,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
             attach_dir=attach_map.get(attach_var.get(), "RIGHT"),
             door_edge=attach_map.get(door_edge_var.get(), "BOTTOM"),
             window_edge=attach_map.get(window_edge_var.get(), "TOP"),
+            anchor_room=anchor_room,
         )
         if edit_i is not None and 0 <= edit_i < len(ctx.current_project.rooms):
             ctx.current_project.rooms[edit_i] = room_obj
@@ -261,6 +282,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         attach_var.set(inv_attach.get(r.attach_dir, "Phải"))
         door_edge_var.set(inv_attach.get(r.door_edge, "Dưới"))
         window_edge_var.set(inv_attach.get(r.window_edge, "Trên"))
+        anchor_var.set(r.anchor_room if r.anchor_room else "(Trước)")
         editing_room_idx["i"] = idx
         add_room_btn.configure(text="Lưu sửa", fg_color="#d97706")
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 
 from app.cad_bridge.base import ActionResult, CadAdapter, Point2D
 
@@ -21,31 +22,42 @@ SURVEY_LAYERS: tuple[tuple[str, int], ...] = (
 def compute_room_positions(
     rooms: list[RoomMeasurement], origin: Point2D = (0.0, 0.0)
 ) -> list[tuple[RoomMeasurement, float, float]]:
-    """Compute lower-left inner corners so adjacent rooms share their separating wall."""
+    """Compute lower-left inner corners so adjacent rooms share their separating wall.
+
+    When ``room.anchor_room`` matches a previously placed room (case-insensitive),
+    this room attaches to that anchor instead of the immediately previous room,
+    enabling L-shaped and T-shaped layouts.
+    """
     placed: list[tuple[RoomMeasurement, float, float]] = []
     if not rooms:
         return placed
 
-    prev_r, prev_x, prev_y = rooms[0], float(origin[0]), float(origin[1])
-    placed.append((prev_r, prev_x, prev_y))
+    placed_by_name: dict[str, tuple[RoomMeasurement, float, float]] = {}
+    first = rooms[0]
+    first_entry = (first, float(origin[0]), float(origin[1]))
+    placed.append(first_entry)
+    placed_by_name[first.name.strip().lower()] = first_entry
 
     for room in rooms[1:]:
-        wall = max(float(room.wall_mm), float(prev_r.wall_mm))
+        anchor_key = (room.anchor_room or "").strip().lower()
+        anchor_r, anchor_x, anchor_y = placed_by_name.get(anchor_key, placed[-1])
+        wall = max(float(room.wall_mm), float(anchor_r.wall_mm))
         direction = (room.attach_dir or "RIGHT").upper()
         if direction == "LEFT":
-            rx = prev_x - wall - float(room.length_mm)
-            ry = prev_y
+            rx = anchor_x - wall - float(room.length_mm)
+            ry = anchor_y
         elif direction == "TOP":
-            rx = prev_x
-            ry = prev_y + float(prev_r.width_mm) + wall
+            rx = anchor_x
+            ry = anchor_y + float(anchor_r.width_mm) + wall
         elif direction == "BOTTOM":
-            rx = prev_x
-            ry = prev_y - wall - float(room.width_mm)
+            rx = anchor_x
+            ry = anchor_y - wall - float(room.width_mm)
         else:  # RIGHT (default)
-            rx = prev_x + float(prev_r.length_mm) + wall
-            ry = prev_y
-        placed.append((room, rx, ry))
-        prev_r, prev_x, prev_y = room, rx, ry
+            rx = anchor_x + float(anchor_r.length_mm) + wall
+            ry = anchor_y
+        entry = (room, rx, ry)
+        placed.append(entry)
+        placed_by_name[room.name.strip().lower()] = entry
 
     return placed
 
@@ -65,6 +77,105 @@ def detect_openings(note: str) -> set[str]:
     if any(k in low for k in ("dầm", "dam", "đà", "beam")):
         found.add("beam")
     return found
+
+
+_SIZE_PATTERNS: dict[str, str] = {
+    "column": r"(?:cột|cot|column|trụ|tru)\s*(\d{2,4})\s*[x×*]\s*(\d{2,4})",
+    "shaft": r"(?:hộp\s*kỹ\s*thuật|hop\s*ky\s*thuat|hkt|shaft)\s*(\d{2,4})\s*[x×*]\s*(\d{2,4})",
+    "beam": r"(?:dầm|dam|đà|beam)\s*(\d{2,4})(?:\s*[x×*]\s*(\d{2,4}))?",
+}
+
+
+def parse_symbol_sizes(note: str) -> dict[str, tuple[float, float]]:
+    """Parse optional custom symbol sizes (mm) from a Vietnamese room note.
+
+    Examples: 'cột 220x400', 'hkt 400x600', 'dầm 200x350'.
+    """
+    low = (note or "").lower()
+    sizes: dict[str, tuple[float, float]] = {}
+    for key, pattern in _SIZE_PATTERNS.items():
+        match = re.search(pattern, low)
+        if not match:
+            continue
+        w = float(match.group(1))
+        h = float(match.group(2)) if match.group(2) else w
+        if w > 0 and h > 0:
+            sizes[key] = (w, h)
+    return sizes
+
+
+def draw_room_schedule_table(
+    cad: CadAdapter,
+    rooms: list[RoomMeasurement],
+    origin: Point2D,
+) -> None:
+    """Draw a compact room-area schedule table beside the survey floorplan."""
+    if not rooms:
+        return
+    ox, oy = float(origin[0]), float(origin[1])
+    col_widths = (550.0, 1750.0, 1850.0, 750.0, 950.0)
+    total_w = sum(col_widths)
+    row_h = 340.0
+    headers = ("STT", "TEN PHONG", "D x R x C (mm)", "TUONG", "DT (m2)")
+
+    cad.add_text(
+        "BANG THONG KE PHONG",
+        position=(ox, oy + 140.0),
+        height=175.0,
+        layer="KT-HT-TEXT",
+    )
+
+    n_rows = len(rooms) + 2  # header + rooms + total
+    table_h = n_rows * row_h
+    cad.add_rectangle((ox, oy - table_h), total_w, table_h, layer="KT-HT-TUONG")
+
+    # Vertical column dividers
+    cur_x = ox
+    for w in col_widths[:-1]:
+        cur_x += w
+        cad.add_line((cur_x, oy), (cur_x, oy - table_h), layer="KT-HT-TUONG")
+
+    # Horizontal row dividers
+    for i in range(1, n_rows):
+        y = oy - i * row_h
+        cad.add_line((ox, y), (ox + total_w, y), layer="KT-HT-TUONG")
+
+    # Header row text
+    cx = ox
+    for label, w in zip(headers, col_widths):
+        cad.add_text(label, position=(cx + 60.0, oy - row_h + 100.0), height=120.0, layer="KT-HT-TEXT")
+        cx += w
+
+    total_area = 0.0
+    for idx, r in enumerate(rooms, start=1):
+        ry = oy - (idx + 1) * row_h
+        total_area += r.area_m2
+        cells = (
+            str(idx),
+            r.name.upper(),
+            f"{int(r.length_mm)}x{int(r.width_mm)}x{int(r.height_mm)}",
+            f"{int(r.wall_mm)}",
+            f"{r.area_m2:.2f}",
+        )
+        cx = ox
+        for text, w in zip(cells, col_widths):
+            cad.add_text(text, position=(cx + 60.0, ry + 100.0), height=115.0, layer="KT-HT-TEXT")
+            cx += w
+
+    # Total summary row
+    ty = oy - n_rows * row_h
+    cad.add_text(
+        f"TONG CONG ({len(rooms)} phong)",
+        position=(ox + col_widths[0] + 60.0, ty + 100.0),
+        height=120.0,
+        layer="KT-HT-TEXT",
+    )
+    cad.add_text(
+        f"{total_area:.2f}",
+        position=(ox + sum(col_widths[:-1]) + 60.0, ty + 100.0),
+        height=120.0,
+        layer="KT-HT-TEXT",
+    )
 
 
 def draw_survey_floorplan(
@@ -161,39 +272,48 @@ def draw_survey_floorplan(
                 cad.add_line((wx0, wy + 25.0), (wx0 + w_len, wy + 25.0), layer="KT-HT-CUA")
             symbol_count += 1
 
+        custom_sizes = parse_symbol_sizes(room.note)
+
         if "shaft" in openings:
-            s_sz = min(350.0, length * 0.15, width * 0.15)
-            sx = cur_x + length - s_sz
-            sy = cur_y + width - s_sz
-            cad.add_rectangle((sx, sy), s_sz, s_sz, layer="KT-HT-TUONG")
-            cad.add_line((sx, sy), (sx + s_sz, sy + s_sz), layer="KT-HT-TUONG")
-            cad.add_line((sx, sy + s_sz), (sx + s_sz, sy), layer="KT-HT-TUONG")
+            raw_sw, raw_sh = custom_sizes.get("shaft", (350.0, 350.0))
+            s_w = min(raw_sw, length * 0.4)
+            s_h = min(raw_sh, width * 0.4)
+            sx = cur_x + length - s_w
+            sy = cur_y + width - s_h
+            cad.add_rectangle((sx, sy), s_w, s_h, layer="KT-HT-TUONG")
+            cad.add_line((sx, sy), (sx + s_w, sy + s_h), layer="KT-HT-TUONG")
+            cad.add_line((sx, sy + s_h), (sx + s_w, sy), layer="KT-HT-TUONG")
             symbol_count += 1
 
         if "column" in openings:
-            c_sz = min(220.0, length * 0.12, width * 0.12)
+            raw_cw, raw_ch = custom_sizes.get("column", (220.0, 220.0))
+            c_w = min(raw_cw, length * 0.35)
+            c_h = min(raw_ch, width * 0.35)
             col_x = cur_x
-            col_y = cur_y + width - c_sz
-            cad.add_rectangle((col_x, col_y), c_sz, c_sz, layer="KT-HT-KETCAU")
-            cad.add_line((col_x, col_y), (col_x + c_sz, col_y + c_sz), layer="KT-HT-KETCAU")
-            cad.add_line((col_x, col_y + c_sz), (col_x + c_sz, col_y), layer="KT-HT-KETCAU")
+            col_y = cur_y + width - c_h
+            cad.add_rectangle((col_x, col_y), c_w, c_h, layer="KT-HT-KETCAU")
+            cad.add_line((col_x, col_y), (col_x + c_w, col_y + c_h), layer="KT-HT-KETCAU")
+            cad.add_line((col_x, col_y + c_h), (col_x + c_w, col_y), layer="KT-HT-KETCAU")
+            col_label = f"COT {int(raw_cw)}x{int(raw_ch)}" if "column" in custom_sizes else "COT"
             cad.add_text(
-                "COT",
-                position=(col_x + c_sz + 40.0, col_y + c_sz * 0.25),
+                col_label,
+                position=(col_x + c_w + 40.0, col_y + c_h * 0.25),
                 height=100.0,
                 layer="KT-HT-TEXT",
             )
             symbol_count += 1
 
         if "beam" in openings:
-            b_w = min(220.0, width * 0.1)
+            raw_bw, raw_bh = custom_sizes.get("beam", (220.0, 220.0))
+            b_w = min(raw_bw, width * 0.25)
             by0 = cur_y + (width - b_w) / 2.0
             by1 = by0 + b_w
             cad.add_line((cur_x, by0), (cur_x + length, by0), layer="KT-HT-KETCAU")
             cad.add_line((cur_x, by1), (cur_x + length, by1), layer="KT-HT-KETCAU")
+            beam_label = f"DAM {int(raw_bw)}x{int(raw_bh)}" if "beam" in custom_sizes else "DAM"
             cad.add_text(
-                "DAM",
-                position=(cur_x + length * 0.72, by1 + 40.0),
+                beam_label,
+                position=(cur_x + length * 0.65, by1 + 40.0),
                 height=100.0,
                 layer="KT-HT-TEXT",
             )
@@ -266,7 +386,9 @@ def draw_survey_floorplan(
         layer="KT-HT-TEXT",
     )
 
-    dim_note = ", kèm DIM tổng" if overall_dims_added else ""
+    draw_room_schedule_table(cad, valid_rooms, origin=(max_x + 900.0, max_y))
+
+    dim_note = ", kèm DIM tổng & bảng thống kê" if overall_dims_added else ", kèm bảng thống kê"
     return ActionResult(
         ok=True,
         message=(
@@ -281,5 +403,6 @@ def draw_survey_floorplan(
             "overall_dims_added": overall_dims_added,
             "overall_length_mm": overall_length,
             "overall_width_mm": overall_width,
+            "schedule_table_added": True,
         },
     )

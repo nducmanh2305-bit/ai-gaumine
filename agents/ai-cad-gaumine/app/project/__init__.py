@@ -16,7 +16,13 @@ from .storage import (
     resolve_projects_dir,
     save_project,
 )
-from .survey_drawer import compute_room_positions, detect_openings, draw_survey_floorplan
+from .survey_drawer import (
+    compute_room_positions,
+    detect_openings,
+    draw_room_schedule_table,
+    draw_survey_floorplan,
+    parse_symbol_sizes,
+)
 from .video_frames import VIDEO_EXTENSIONS, import_site_video
 
 __all__ = [
@@ -28,6 +34,7 @@ __all__ = [
     "check_drawing_against_iso",
     "compute_room_positions",
     "detect_openings",
+    "draw_room_schedule_table",
     "draw_survey_floorplan",
     "encode_image_file_b64",
     "export_survey_report",
@@ -37,6 +44,7 @@ __all__ = [
     "load_project",
     "parse_iso_layers",
     "parse_sketch_rooms",
+    "parse_symbol_sizes",
     "project_dir",
     "resolve_projects_dir",
     "save_project",

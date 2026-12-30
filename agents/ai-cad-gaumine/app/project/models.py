@@ -33,6 +33,7 @@ class RoomMeasurement:
     attach_dir: str = "RIGHT"
     door_edge: str = "BOTTOM"
     window_edge: str = "TOP"
+    anchor_room: str = ""
 
     @property
     def area_m2(self) -> float:
@@ -68,6 +69,7 @@ class RoomMeasurement:
             attach_dir=attach,
             door_edge=door_edge,
             window_edge=window_edge,
+            anchor_room=str(data.get("anchor_room", "")).strip(),
         )
 
 

@@ -251,6 +251,44 @@ class TestProjectSurvey(unittest.TestCase):
         # min_y=-220, max_y=4220 -> overall_width=4440
         self.assertEqual(res_multi.data["overall_width_mm"], 4440.0)
 
+    def test_custom_symbol_sizes_lt_anchor_and_schedule_table(self) -> None:
+        from app.project import compute_room_positions, parse_sketch_rooms, parse_symbol_sizes
+
+        # 1. Custom symbol size parsing
+        sizes = parse_symbol_sizes("cột 220x400, dầm 200x350, hkt 400x600")
+        self.assertEqual(sizes["column"], (220.0, 400.0))
+        self.assertEqual(sizes["beam"], (200.0, 350.0))
+        self.assertEqual(sizes["shaft"], (400.0, 600.0))
+
+        # 2. L-shaped layout using anchor_room
+        rooms = [
+            RoomMeasurement("Khách", 5000.0, 4000.0, 3000.0, note="cột 220x400, dầm 200x350", wall_mm=110.0),
+            RoomMeasurement("Ngủ 1", 4000.0, 3500.0, 3000.0, wall_mm=110.0, attach_dir="RIGHT"),
+            RoomMeasurement("WC", 2000.0, 1800.0, 2800.0, note="hkt 400x600", wall_mm=110.0, attach_dir="TOP", anchor_room="Khách"),
+        ]
+        placed = compute_room_positions(rooms, origin=(0.0, 0.0))
+        # WC attaches above Khách (x=0, y=4000+110=4110), NOT above Ngủ 1!
+        self.assertEqual((placed[2][1], placed[2][2]), (0.0, 4110.0))
+
+        # 3. Draw includes custom labels and schedule table
+        cad = MockCadAdapter()
+        cad.connect()
+        res = draw_survey_floorplan(cad, rooms, origin=(0.0, 0.0), project_name="Nhà Phố L")
+        self.assertTrue(res.ok)
+        self.assertTrue(res.data["schedule_table_added"])
+        texts = [e.payload.get("text", "") for e in cad._entities if e.kind == "Text"]
+        self.assertIn("COT 220x400", texts)
+        self.assertIn("DAM 200x350", texts)
+        self.assertIn("BANG THONG KE PHONG", texts)
+        self.assertTrue(any("TONG CONG (3 phong)" in t for t in texts))
+
+        # 4. Sketch parser preserves anchor_room
+        parsed = parse_sketch_rooms(
+            '```json\n{"rooms":[{"name":"Khách","length_mm":5000,"width_mm":4000},'
+            '{"name":"WC","length_mm":2000,"width_mm":1800,"attach_dir":"TOP","anchor_room":"Khách"}]}\n```'
+        )
+        self.assertEqual(parsed[1].anchor_room, "Khách")
+
 
 if __name__ == "__main__":
     unittest.main()

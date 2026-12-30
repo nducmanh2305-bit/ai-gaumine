@@ -32,15 +32,15 @@ def build_sketch_prompt() -> str:
         "Hãy đọc kỹ ảnh chụp PHÁC THẢO TAY mặt bằng hiện trạng này (KHÔNG chạy tool CAD, để actions=[]). "
         "Trích xuất danh sách từng phòng với kích thước (đổi sang đơn vị mm; nếu ghi 4.5m thì ghi 4500), "
         "chiều cao trần (mặc định 3000 nếu không ghi), độ dày tường (110 hoặc 220 mm), "
-        "hướng ghép phòng tiếp theo so với phòng trước (RIGHT / LEFT / TOP / BOTTOM), "
+        "hướng ghép phòng tiếp theo so với phòng mốc (attach_dir: RIGHT / LEFT / TOP / BOTTOM, anchor_room: tên phòng mốc nếu ghép chữ L/T hoặc '' nếu nối tiếp), "
         "cạnh đặt cửa đi/cửa sổ (door_edge, window_edge: TOP / BOTTOM / LEFT / RIGHT), "
-        "và ghi chú cửa đi, cửa sổ, cột, dầm, hộp kỹ thuật nếu thấy.\n"
+        "và ghi chú cửa đi, cửa sổ, cột, dầm, hộp kỹ thuật kèm kích thước nếu có (VD: 'cột 220x400', 'dầm 200x350', 'hkt 400x600').\n"
         "Trong trường 'reasoning', BẮT BUỘC trả về đúng 1 khối JSON:\n"
         "```json\n"
         "{\n"
         '  "rooms": [\n'
-        '    {"name": "Phòng khách", "length_mm": 5000, "width_mm": 4000, "height_mm": 3000, "wall_mm": 110, "attach_dir": "RIGHT", "door_edge": "BOTTOM", "window_edge": "TOP", "note": "cửa đi chính, cửa sổ"},\n'
-        '    {"name": "PN Master", "length_mm": 4000, "width_mm": 3500, "height_mm": 3000, "wall_mm": 110, "attach_dir": "RIGHT", "door_edge": "LEFT", "window_edge": "TOP", "note": "cửa đi, hộp kỹ thuật"}\n'
+        '    {"name": "Phòng khách", "length_mm": 5000, "width_mm": 4000, "height_mm": 3000, "wall_mm": 110, "attach_dir": "RIGHT", "anchor_room": "", "door_edge": "BOTTOM", "window_edge": "TOP", "note": "cửa đi chính, cửa sổ"},\n'
+        '    {"name": "PN Master", "length_mm": 4000, "width_mm": 3500, "height_mm": 3000, "wall_mm": 110, "attach_dir": "RIGHT", "anchor_room": "Phòng khách", "door_edge": "LEFT", "window_edge": "TOP", "note": "cửa đi, hkt 400x600"}\n'
         "  ]\n"
         "}\n"
         "```"
@@ -111,6 +111,7 @@ def parse_sketch_rooms(raw_text: str) -> list[RoomMeasurement]:
                     attach_dir=attach,
                     door_edge=door_edge,
                     window_edge=window_edge,
+                    anchor_room=str(item.get("anchor_room", "")).strip(),
                 )
             )
         if rooms:
