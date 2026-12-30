@@ -153,6 +153,7 @@ class ProjectData:
     concept_notes: str = ""
     refs_3dnt: list[str] = field(default_factory=list)
     plot: PlotInfo = field(default_factory=PlotInfo)
+    project_mode: str = "NEW"  # "NEW" (Xây mới) or "RENOVATE" (Cải tạo)
 
     @property
     def slug(self) -> str:
@@ -170,6 +171,7 @@ class ProjectData:
             "concept_notes": self.concept_notes,
             "refs_3dnt": list(self.refs_3dnt),
             "plot": self.plot.to_dict(),
+            "project_mode": self.project_mode,
         }
 
     @classmethod
@@ -185,6 +187,11 @@ class ProjectData:
             stage = "SURVEY"
         raw_plot = data.get("plot")
         plot = PlotInfo.from_dict(raw_plot) if isinstance(raw_plot, dict) else PlotInfo()
+        raw_mode = str(data.get("project_mode", "")).strip().upper()
+        if raw_mode in ("NEW", "RENOVATE"):
+            mode = raw_mode
+        else:
+            mode = "NEW" if plot.is_set else "RENOVATE"
         return cls(
             project_name=str(data.get("project_name", "Du an moi")).strip() or "Du an moi",
             client_name=str(data.get("client_name", "")).strip(),
@@ -196,4 +203,5 @@ class ProjectData:
             concept_notes=str(data.get("concept_notes", "")),
             refs_3dnt=[str(p) for p in data.get("refs_3dnt", [])],
             plot=plot,
+            project_mode=mode,
         )

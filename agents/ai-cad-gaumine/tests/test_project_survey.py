@@ -301,13 +301,22 @@ class TestProjectSurvey(unittest.TestCase):
         self.assertEqual(plot.coverage_pct, 60.0)
         self.assertEqual(plot.yard_m2, 40.0)
 
-        # 2. Storage roundtrip keeps plot info
+        # 2. Storage roundtrip keeps plot info & project_mode
         with tempfile.TemporaryDirectory() as tmp:
-            proj = ProjectData(project_name="Nhà dân 100m2", plot=plot)
+            proj = ProjectData(project_name="Nhà dân 100m2", plot=plot, project_mode="NEW")
             saved = save_project(proj, Path(tmp))
             loaded = load_project(saved)
             self.assertEqual(loaded.plot.area_m2, 100.0)
             self.assertEqual(loaded.plot.target_build_m2, 60.0)
+            self.assertEqual(loaded.project_mode, "NEW")
+
+            proj_reno = ProjectData(project_name="Cải tạo A1", project_mode="RENOVATE")
+            saved_reno = save_project(proj_reno, Path(tmp))
+            self.assertEqual(load_project(saved_reno).project_mode, "RENOVATE")
+
+            # Legacy dict without project_mode defaults to RENOVATE when no plot is set
+            legacy = ProjectData.from_dict({"project_name": "Cũ", "rooms": []})
+            self.assertEqual(legacy.project_mode, "RENOVATE")
 
         # 3. Parse Sổ đỏ Vision JSON (meters normalized to mm)
         raw = (

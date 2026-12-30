@@ -72,6 +72,7 @@ class _FakeCtk:
     CTkEntry = _FakeWidget
     CTkTextbox = _FakeWidget
     CTkOptionMenu = _FakeWidget
+    CTkSegmentedButton = _FakeWidget
     CTkComboBox = _FakeWidget
     CTkCheckBox = _FakeWidget
     CTkSlider = _FakeWidget

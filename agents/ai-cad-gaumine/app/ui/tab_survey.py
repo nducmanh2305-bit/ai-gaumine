@@ -43,8 +43,44 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
     client_entry = ctx.ctk.CTkEntry(p_row, placeholder_text="Khách hàng", width=150)
     client_entry.pack(side="right")
 
+    mode_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
+    mode_row.pack(fill="x", padx=6, pady=(2, 2))
+    ctx.ctk.CTkLabel(mode_row, text="Hạng mục:", width=62, anchor="w").pack(side="left")
+    mode_var = tk.StringVar(value="Xây mới" if ctx.current_project.project_mode == "NEW" else "Cải tạo")
+
     plot_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
-    plot_row.pack(fill="x", padx=6, pady=(2, 2))
+
+    def _apply_project_mode(label: str | None = None) -> None:
+        chosen = label or mode_var.get()
+        is_new = chosen == "Xây mới"
+        ctx.current_project.project_mode = "NEW" if is_new else "RENOVATE"
+        mode_var.set("Xây mới" if is_new else "Cải tạo")
+        if is_new:
+            plot_row.pack(fill="x", padx=6, pady=(2, 2), after=mode_row)
+        else:
+            plot_row.pack_forget()
+        # Refresh summary text lazily once rooms_box exists
+        if "refresh_rooms_box_ref" in _ui_refs:
+            _ui_refs["refresh_rooms_box_ref"]()
+
+    _ui_refs: dict[str, Any] = {}
+    mode_switch = ctx.ctk.CTkSegmentedButton(
+        mode_row,
+        values=["Xây mới", "Cải tạo"],
+        variable=mode_var,
+        command=_apply_project_mode,
+        height=26,
+    )
+    mode_switch.pack(side="left", padx=(2, 6))
+    ctx.ctk.CTkLabel(
+        mode_row,
+        text="Xây mới: Sổ đỏ & ranh đất",
+        text_color="#94a3b8",
+        font=("", 11),
+    ).pack(side="left")
+
+    if ctx.current_project.project_mode == "NEW":
+        plot_row.pack(fill="x", padx=6, pady=(2, 2), after=mode_row)
     ctx.ctk.CTkLabel(plot_row, text="Đất:", width=28, anchor="w").pack(side="left")
     plot_len_e = ctx.ctk.CTkEntry(plot_row, placeholder_text="Dài mm", width=72, height=26)
     plot_len_e.pack(side="left", padx=2)
@@ -337,7 +373,8 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
     def refresh_rooms_box() -> None:
         rooms_box.delete("1.0", "end")
         p = ctx.current_project.plot
-        if p.is_set:
+        is_new = ctx.current_project.project_mode == "NEW"
+        if is_new and p.is_set:
             p_line = f"[ĐẤT] {p.length_mm / 1000.0:.2f}×{p.width_mm / 1000.0:.2f}m = {p.area_m2:.1f} m²"
             if p.target_build_m2 > 0:
                 p_line += f" | XD: {p.target_build_m2:.1f}m² ({p.coverage_pct:.1f}%) | Sân: {p.yard_m2:.1f}m²"
@@ -345,7 +382,12 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
                 p_line += f" | {p.floors} tầng"
             rooms_box.insert("end", p_line + "\n")
         if not ctx.current_project.rooms:
-            rooms_box.insert("end", "(Chưa có phòng nào. Nhập thông số, bấm 'Đọc Sổ đỏ' hoặc 'Đọc phác thảo'.)\n")
+            hint = (
+                "(Chưa có phòng nào. Nhập thông số, bấm 'Đọc Sổ đỏ' hoặc 'Đọc phác thảo'.)\n"
+                if is_new
+                else "(Chưa có phòng nào. Nhập thông số hoặc bấm 'Đọc phác thảo'.)\n"
+            )
+            rooms_box.insert("end", hint)
             room_pick_menu.configure(values=["(Chưa có phòng)"], state="disabled")
             room_pick_var.set("(Chưa có phòng)")
             anchor_menu.configure(values=["(Trước)"])
@@ -531,11 +573,13 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         ctx.current_project.site_photos = loaded.site_photos
         ctx.current_project.concept_notes = loaded.concept_notes
         ctx.current_project.plot = loaded.plot
+        ctx.current_project.project_mode = loaded.project_mode
         proj_name_entry.delete(0, "end")
         proj_name_entry.insert(0, loaded.project_name)
         client_entry.delete(0, "end")
         client_entry.insert(0, loaded.client_name)
         _populate_plot_entries(loaded.plot)
+        _apply_project_mode("Xây mới" if loaded.project_mode == "NEW" else "Cải tạo")
         ctx.concept_note_box.delete("1.0", "end")
         if loaded.concept_notes:
             ctx.concept_note_box.insert("1.0", loaded.concept_notes)
@@ -606,7 +650,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
             ctx.current_project.rooms,
             project_name=ctx.current_project.project_name,
             client_name=ctx.current_project.client_name,
-            plot=ctx.current_project.plot,
+            plot=ctx.current_project.plot if ctx.current_project.project_mode == "NEW" else None,
         )
         ctx.append_log(res.message)
         if res.ok:
@@ -657,6 +701,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
     s1_act.pack(fill="x", padx=6, pady=(2, 4))
     ctx.ctk.CTkButton(s1_act, text="Dựng mặt bằng hiện trạng CAD", command=on_draw_survey_cad, height=32).pack(side="left", fill="x", expand=True, padx=(0, 4))
     ctx.ctk.CTkButton(s1_act, text="Sang Concept →", command=lambda: ctx.workflow_tabs.set("2. Concept"), width=124, height=32, fg_color="#1d4e89").pack(side="right")
+    _ui_refs["refresh_rooms_box_ref"] = refresh_rooms_box
     refresh_rooms_box()
 
 
