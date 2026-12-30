@@ -86,6 +86,29 @@ def detect_room_overlaps(
     return overlaps
 
 
+def detect_out_of_bounds_rooms(
+    rooms: list[RoomMeasurement],
+    plot: PlotInfo | None,
+    origin: Point2D = (0.0, 0.0),
+    tol_mm: float = 1.0,
+) -> list[str]:
+    """Return room names whose footprint extends outside the rectangular land plot."""
+    if plot is None or not plot.is_set:
+        return []
+    valid = [r for r in rooms if r.length_mm > 0 and r.width_mm > 0]
+    placed = compute_room_positions(valid, origin=origin)
+    ox, oy = origin
+    max_x = ox + float(plot.length_mm)
+    max_y = oy + float(plot.width_mm)
+    out: list[str] = []
+    for r, x, y in placed:
+        x2 = x + float(r.length_mm)
+        y2 = y + float(r.width_mm)
+        if x < ox - tol_mm or y < oy - tol_mm or x2 > max_x + tol_mm or y2 > max_y + tol_mm:
+            out.append(r.name)
+    return out
+
+
 def detect_openings(note: str) -> set[str]:
     """Detect schematic architectural symbols requested in a room's Vietnamese note."""
     low = (note or "").lower()

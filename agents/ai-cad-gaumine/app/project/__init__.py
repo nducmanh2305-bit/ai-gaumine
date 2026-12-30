@@ -32,6 +32,7 @@ from .storage import (
 from .survey_drawer import (
     compute_room_positions,
     detect_openings,
+    detect_out_of_bounds_rooms,
     detect_room_overlaps,
     draw_plot_boundary,
     draw_room_schedule_table,
@@ -54,6 +55,7 @@ __all__ = [
     "check_drawing_against_iso",
     "compute_room_positions",
     "detect_openings",
+    "detect_out_of_bounds_rooms",
     "detect_room_overlaps",
     "draw_plot_boundary",
     "draw_room_schedule_table",

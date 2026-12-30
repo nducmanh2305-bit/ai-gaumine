@@ -528,7 +528,13 @@ class TestProjectSurvey(unittest.TestCase):
         self.assertIn("34.0 m²", s_reno)
 
     def test_program_layout_prompt_parse_and_draw(self) -> None:
-        from app.project import PlotInfo, build_program_layout_prompt, detect_room_overlaps, parse_sketch_rooms
+        from app.project import (
+            PlotInfo,
+            build_program_layout_prompt,
+            detect_out_of_bounds_rooms,
+            detect_room_overlaps,
+            parse_sketch_rooms,
+        )
 
         plot = PlotInfo(length_mm=20000.0, width_mm=5000.0, target_build_m2=60.0, floors=1, frontage_edge="LEFT")
         prompt = build_program_layout_prompt(plot, "1 phòng khách, 1 phòng ngủ, 1 khu bếp, 1 WC")
@@ -550,11 +556,16 @@ class TestProjectSurvey(unittest.TestCase):
         rooms = parse_sketch_rooms(fake_reply)
         self.assertEqual(len(rooms), 4)
         self.assertEqual(detect_room_overlaps(rooms), [])
+        self.assertEqual(detect_out_of_bounds_rooms(rooms, plot), [])
         for r in rooms:
             self.assertGreaterEqual(r.x_mm, 0.0)
             self.assertGreaterEqual(r.y_mm, 0.0)
             self.assertLessEqual(r.x_mm + r.length_mm, plot.length_mm)
             self.assertLessEqual(r.y_mm + r.width_mm, plot.width_mm)
+
+        # Out-of-bounds room check
+        oob_room = RoomMeasurement("Sân sau", 3000.0, 4000.0, x_mm=18500.0, y_mm=200.0)
+        self.assertEqual(detect_out_of_bounds_rooms([*rooms, oob_room], plot), ["Sân sau"])
 
         cad = MockCadAdapter()
         cad.connect()

@@ -20,6 +20,7 @@ from app.project import (
     build_land_title_prompt,
     build_program_layout_prompt,
     build_sketch_prompt,
+    detect_out_of_bounds_rooms,
     detect_room_overlaps,
     draw_survey_floorplan,
     export_survey_report,
@@ -439,6 +440,14 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
                 if overlaps:
                     pair_txt = ", ".join(f"{a} ↔ {b}" for a, b in overlaps[:3])
                     rooms_box.insert("end", f"⚠ Chồng lấn phòng: {pair_txt}\n")
+                out_rooms = detect_out_of_bounds_rooms(ctx.current_project.rooms, p)
+                if out_rooms:
+                    rooms_box.insert("end", f"⚠ Vượt ranh đất: {', '.join(out_rooms[:4])}\n")
+                if p.is_set and p.max_build_m2 > 0 and total > p.max_build_m2 + 0.05:
+                    rooms_box.insert(
+                        "end",
+                        f"⚠ Tổng MB gợi ý ({total:.1f} m²) > tối đa QCVN ({p.max_build_m2:.1f} m²)\n",
+                    )
             rooms_box.insert("end", f"→ File đính kèm hiện trạng: {len(ctx.current_project.site_photos)} file\n")
             return
 
@@ -820,10 +829,15 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
                     refresh_rooms_box()
                     total = sum(r.area_m2 for r in rooms)
                     overlaps = detect_room_overlaps(rooms)
+                    out_rooms = detect_out_of_bounds_rooms(rooms, plot)
                     info = f"AI đã gợi ý {len(rooms)} phòng ({total:.1f} m² trên đất {plot.area_m2:.1f} m²)."
                     if overlaps:
                         pair_txt = ", ".join(f"{a} ↔ {b}" for a, b in overlaps[:3])
                         info += f"\n⚠ Cảnh báo chồng lấn: {pair_txt}"
+                    if out_rooms:
+                        info += f"\n⚠ Cảnh báo vượt ranh đất: {', '.join(out_rooms[:4])}"
+                    if plot.is_set and plot.max_build_m2 > 0 and total > plot.max_build_m2 + 0.05:
+                        info += f"\n⚠ Tổng diện tích gợi ý vượt mức QCVN tối đa ({plot.max_build_m2:.1f} m²)."
                     ctx.append_log(info)
                     messagebox.showinfo(
                         "Đã gợi ý mặt bằng",
