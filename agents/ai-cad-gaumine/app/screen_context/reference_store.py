@@ -258,3 +258,88 @@ def import_iso_from_dwg(
         f"- Đã lưu quy chuẩn tại: {md_path.name}",
     )
 
+
+def get_reference_image_paths(store_dir: Path | None = None) -> list[Path]:
+    """Return paths of all image files stored inside the given reference repository."""
+    base = store_dir or default_reference_dir()
+    if not base.is_dir():
+        return []
+    exts = {".png", ".jpg", ".jpeg", ".webp"}
+    return sorted(p for p in base.iterdir() if p.is_file() and p.suffix.lower() in exts)
+
+
+def extract_pdf_page_images(
+    pdf_path: Path | str,
+    store_dir: Path,
+    max_pages: int = 8,
+    dpi: int = 120,
+) -> tuple[bool, list[Path], str]:
+    """Extract rendered pages (via pdftoppm) or embedded images (via pypdf) from a 3DNT PDF."""
+    import subprocess
+
+    src = Path(pdf_path)
+    if not src.is_file() or src.suffix.lower() != ".pdf":
+        return False, [], f"File không phải PDF hợp lệ: {src.name}"
+
+    store_dir.mkdir(parents=True, exist_ok=True)
+    stem = src.stem[:24]
+    extracted: list[Path] = []
+
+    # 1. Prefer Poppler pdftoppm for crisp full-page renders
+    pdftoppm = shutil.which("pdftoppm")
+    if pdftoppm:
+        prefix = store_dir / f"{stem}_p"
+        try:
+            subprocess.run(
+                [
+                    pdftoppm,
+                    "-jpeg",
+                    "-r",
+                    str(dpi),
+                    "-l",
+                    str(max_pages),
+                    str(src),
+                    str(prefix),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=90,
+                check=False,
+            )
+            extracted = sorted(store_dir.glob(f"{stem}_p-*.jpg"))
+        except Exception:  # noqa: BLE001
+            extracted = []
+
+    # 2. Fallback: extract embedded images using pypdf if available
+    if not extracted:
+        try:
+            from pypdf import PdfReader  # type: ignore[import-untyped]
+
+            reader = PdfReader(str(src))
+            for p_idx, page in enumerate(reader.pages[:max_pages], start=1):
+                for i_idx, img_file in enumerate(page.images, start=1):
+                    ext = Path(img_file.name).suffix.lower() or ".png"
+                    if ext not in {".png", ".jpg", ".jpeg", ".webp"}:
+                        ext = ".png"
+                    out_p = store_dir / f"{stem}_p{p_idx:02d}_{i_idx:02d}{ext}"
+                    out_p.write_bytes(img_file.data)
+                    extracted.append(out_p)
+        except Exception:  # noqa: BLE001
+            extracted = []
+
+    if not extracted:
+        return (
+            False,
+            [],
+            f"Chưa tách được ảnh từ '{src.name}' (thiếu pdftoppm hoặc pypdf).\n"
+            "Hãy cài pypdf (pip install pypdf) hoặc Poppler rồi thử lại.",
+        )
+
+    add_reference_files(extracted, note=f"Trang ảnh từ {src.name}", store_dir=store_dir)
+    return (
+        True,
+        extracted,
+        f"Đã tách {len(extracted)} ảnh trang từ PDF 3DNT '{src.name}'.",
+    )
+
+

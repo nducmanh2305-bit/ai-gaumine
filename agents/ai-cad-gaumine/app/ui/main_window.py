@@ -42,12 +42,14 @@ from app.project import (
     parse_sketch_rooms,
     resolve_projects_dir,
     save_project,
+    slugify_name,
 )
 from app.screen_context import capture_primary_screen, save_capture_to_dir
 from app.screen_context.reference_store import (
     add_reference_files,
     build_reference_context,
     clear_references,
+    extract_pdf_page_images,
     import_iso_from_dwg,
     list_references,
 )
@@ -402,6 +404,8 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         concept_note_box.delete("1.0", "end")
         concept_note_box.insert("1.0", loaded.concept_notes)
         refresh_rooms_box()
+        refresh_concept_history()
+        refresh_3dnt_tab()
         append_log(f"Đã mở dự án: {loaded.project_name} ({len(loaded.rooms)} phòng).")
 
     def on_draw_survey_cad() -> None:
@@ -691,22 +695,29 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     ctk.CTkButton(c_act, text="Chốt Base → 3DNT", command=on_approve_base_to_3dnt, width=142, height=32, fg_color="#2d6a4f").pack(side="right", padx=(4, 0))
     refresh_concept_history()
 
-    # ---- TAB 3: VẼ 3DNT (KHO SKETCHUP & PDF 3DNT) ----
+    # ---- TAB 3: VẼ 3DNT (KHO RIÊNG THEO TỪNG DỰ ÁN: PDF 3DNT / SKETCHUP / ẢNH) ----
     approved_banner_var = tk.StringVar(value="Chưa chốt Concept Base (có thể chốt ở tab 2. Concept)")
     ctk.CTkLabel(
         tab_3dnt, textvariable=approved_banner_var, anchor="w", text_color="#9ec5fe"
     ).pack(fill="x", padx=6, pady=(4, 0))
+
+    def current_3dnt_dir() -> Path:
+        sync_project_fields()
+        return projects_dir / slugify_name(current_project.project_name) / "refs_3dnt"
+
     ref3d_note_e = ctk.CTkEntry(
         tab_3dnt,
         placeholder_text="Ghi chú nhanh (VD: PN con gái AC trên cửa sổ, thoát về WC)",
     )
     ref3d_note_e.pack(fill="x", padx=6, pady=(6, 4))
-    ref3d_box = ctk.CTkTextbox(tab_3dnt, height=150)
+    ref3d_box = ctk.CTkTextbox(tab_3dnt, height=136)
     ref3d_box.pack(fill="both", expand=True, padx=6, pady=4)
 
     def refresh_3dnt_tab() -> None:
         ref3d_box.delete("1.0", "end")
-        items = list_references()
+        p_dir = current_3dnt_dir()
+        items = list_references(store_dir=p_dir)
+        ref3d_box.insert("end", f"[Kho riêng dự án: {current_project.project_name}]\n")
         if not items:
             ref3d_box.insert("end", "(Chưa có file 3DNT / SketchUp nào. Bấm '+ Nạp PDF / SU / Ảnh'.)\n")
             return
@@ -723,21 +734,47 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         )
         if not paths:
             return
-        added = add_reference_files(list(paths), note=ref3d_note_e.get())
+        added = add_reference_files(list(paths), note=ref3d_note_e.get(), store_dir=current_3dnt_dir())
         ref3d_note_e.delete(0, "end")
         refresh_3dnt_tab()
-        append_log(f"Đã nạp {len(added)} file vào Kho 3DNT / SU.")
+        append_log(f"Đã nạp {len(added)} file vào Kho 3DNT riêng của '{current_project.project_name}'.")
+
+    def on_extract_pdf_images() -> None:
+        p_dir = current_3dnt_dir()
+        pdfs = sorted(p_dir.glob("*.pdf")) if p_dir.is_dir() else []
+        if not pdfs:
+            messagebox.showinfo("Chưa có PDF 3DNT", "Hãy nạp ít nhất 1 file .pdf 3DNT vào dự án trước.")
+            return
+        pdf_btn.configure(state="disabled", text="Đang tách...")
+        append_log(f"Đang tách ảnh từng trang từ {len(pdfs)} file PDF 3DNT...")
+
+        def worker() -> None:
+            results = [extract_pdf_page_images(p, p_dir) for p in pdfs]
+
+            def finish() -> None:
+                pdf_btn.configure(state="normal", text="Tách ảnh PDF")
+                refresh_3dnt_tab()
+                for ok, _imgs, msg in results:
+                    append_log(msg)
+                    if not ok:
+                        messagebox.showwarning("Chưa tách được ảnh PDF", msg)
+
+            root.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def on_clear_3dnt_files() -> None:
-        clear_references()
+        clear_references(store_dir=current_3dnt_dir())
         refresh_3dnt_tab()
-        append_log("Đã xóa Kho 3DNT / SU.")
+        append_log(f"Đã xóa Kho 3DNT của '{current_project.project_name}'.")
 
     d_act = ctk.CTkFrame(tab_3dnt, fg_color="transparent")
     d_act.pack(fill="x", padx=6, pady=(4, 4))
-    ctk.CTkButton(d_act, text="+ Nạp PDF / SU / Ảnh", command=on_add_3dnt_files, height=32, fg_color="#0f766e").pack(side="left", fill="x", expand=True, padx=(0, 4))
-    ctk.CTkButton(d_act, text="Xóa kho", command=on_clear_3dnt_files, width=78, height=32, fg_color="#8b2635").pack(side="left", padx=2)
-    ctk.CTkButton(d_act, text="Sang Hồ sơ CAD →", command=lambda: workflow_tabs.set("4. Hồ sơ CAD"), width=136, height=32, fg_color="#1d4e89").pack(side="right", padx=(4, 0))
+    ctk.CTkButton(d_act, text="+ Nạp PDF / SU", command=on_add_3dnt_files, height=32, fg_color="#0f766e").pack(side="left", fill="x", expand=True, padx=(0, 3))
+    pdf_btn = ctk.CTkButton(d_act, text="Tách ảnh PDF", command=on_extract_pdf_images, width=96, height=32, fg_color="#2b6cb0")
+    pdf_btn.pack(side="left", padx=3)
+    ctk.CTkButton(d_act, text="Xóa", command=on_clear_3dnt_files, width=54, height=32, fg_color="#8b2635").pack(side="left", padx=2)
+    ctk.CTkButton(d_act, text="Sang CAD →", command=lambda: workflow_tabs.set("4. Hồ sơ CAD"), width=102, height=32, fg_color="#1d4e89").pack(side="right", padx=(3, 0))
     refresh_3dnt_tab()
 
     # ---- TAB 4: TRIỂN KHAI HỒ SƠ CAD (ALL EXISTING TOOLS INTACT) ----
@@ -1126,7 +1163,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
             adv_btn.configure(state="disabled", text="AI đang xem mặt bằng...")
             append_log("Đang gửi ảnh mặt bằng để AI đề xuất vị trí lắp đặt điều hòa...")
             cur_state = cad.get_drawing_state()
-            ref_ctx = build_reference_context()
+            ref_ctx = build_reference_context(store_dir=current_3dnt_dir())
             ref_section = f"\n\n{ref_ctx}\n" if ref_ctx else ""
             advisor_prompt = (
                 "Hãy quan sát kỹ mặt bằng trong ảnh màn hình và chỉ ĐỀ XUẤT NGẮN GỌN phương án "

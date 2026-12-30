@@ -71,6 +71,35 @@ class TestReferenceStore(unittest.TestCase):
             self.assertIn("KT-ISO-TUONG (màu 3)", md_txt)
             self.assertIn("BLK_CUA_DI", md_txt)
 
+    def test_reference_image_paths_and_pdf_extract_fallback(self) -> None:
+        from unittest.mock import patch
+
+        from app.screen_context.reference_store import (
+            extract_pdf_page_images,
+            get_reference_image_paths,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "refs_3dnt"
+            store.mkdir()
+            (store / "render_01.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+            (store / "model.skp").write_bytes(b"SKP")
+            pdf = store / "3dnt_sample.pdf"
+            pdf.write_bytes(b"%PDF-1.4")
+
+            imgs = get_reference_image_paths(store)
+            self.assertEqual([p.name for p in imgs], ["render_01.jpg"])
+
+            bad_ok, bad_list, _ = extract_pdf_page_images(store / "model.skp", store)
+            self.assertFalse(bad_ok)
+            self.assertEqual(bad_list, [])
+
+            with patch("shutil.which", return_value=None):
+                ok_miss, list_miss, msg_miss = extract_pdf_page_images(pdf, store)
+                self.assertFalse(ok_miss)
+                self.assertEqual(list_miss, [])
+                self.assertIn("pypdf", msg_miss)
+
 
 if __name__ == "__main__":
     unittest.main()
