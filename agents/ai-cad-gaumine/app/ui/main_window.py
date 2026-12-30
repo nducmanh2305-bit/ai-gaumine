@@ -31,8 +31,10 @@ from app.concept import (
 from app.project import (
     ProjectData,
     RoomMeasurement,
+    VIDEO_EXTENSIONS,
     draw_survey_floorplan,
     import_site_photos,
+    import_site_video,
     load_project,
     resolve_projects_dir,
     save_project,
@@ -266,14 +268,38 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
 
         sync_project_fields()
         paths = filedialog.askopenfilenames(
-            title="Chọn ảnh hiện trạng",
-            filetypes=[("Ảnh hiện trạng", "*.jpg *.jpeg *.png *.webp *.bmp"), ("Tất cả file", "*.*")],
+            title="Chọn ảnh hoặc video hiện trạng",
+            filetypes=[
+                ("Ảnh & Video hiện trạng", "*.jpg *.jpeg *.png *.webp *.bmp *.mp4 *.mov *.avi *.mkv *.webm *.m4v"),
+                ("Ảnh", "*.jpg *.jpeg *.png *.webp *.bmp"),
+                ("Video", "*.mp4 *.mov *.avi *.mkv *.webm *.m4v"),
+                ("Tất cả file", "*.*"),
+            ],
         )
         if not paths:
             return
-        added = import_site_photos(current_project, list(paths), projects_dir)
-        refresh_rooms_box()
-        append_log(f"Đã lưu {len(added)} ảnh hiện trạng vào dự án '{current_project.project_name}'.")
+        photos = [p for p in paths if Path(p).suffix.lower() not in VIDEO_EXTENSIONS]
+        videos = [p for p in paths if Path(p).suffix.lower() in VIDEO_EXTENSIONS]
+        if photos:
+            added = import_site_photos(current_project, photos, projects_dir)
+            refresh_rooms_box()
+            append_log(f"Đã lưu {len(added)} ảnh hiện trạng vào dự án '{current_project.project_name}'.")
+        if videos:
+            append_log(f"Đang tách khung hình từ {len(videos)} video hiện trạng...")
+
+            def worker() -> None:
+                results = [import_site_video(current_project, v, projects_dir) for v in videos]
+
+                def finish() -> None:
+                    refresh_rooms_box()
+                    for ok, _frames, msg in results:
+                        append_log(msg)
+                        if not ok:
+                            messagebox.showwarning("Chưa tách được video", msg)
+
+                root.after(0, finish)
+
+            threading.Thread(target=worker, daemon=True).start()
 
     def on_save_project() -> None:
         sync_project_fields()
@@ -319,7 +345,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     rm_btn_row.pack(fill="x", padx=6, pady=(2, 4))
     ctk.CTkButton(rm_btn_row, text="+ Thêm phòng", command=on_add_room, width=102, height=28).pack(side="left", padx=(0, 4))
     ctk.CTkButton(rm_btn_row, text="Xóa phòng", command=on_clear_rooms, width=82, height=28, fg_color="#3b4252").pack(side="left", padx=2)
-    ctk.CTkButton(rm_btn_row, text="Ảnh hiện trạng", command=on_import_site_photos, width=104, height=28, fg_color="#0f766e").pack(side="left", padx=4)
+    ctk.CTkButton(rm_btn_row, text="Ảnh / Video", command=on_import_site_photos, width=96, height=28, fg_color="#0f766e").pack(side="left", padx=4)
     ctk.CTkButton(rm_btn_row, text="Mở", command=on_open_project, width=48, height=28, fg_color="#3b4252").pack(side="right", padx=(2, 0))
     ctk.CTkButton(rm_btn_row, text="Lưu", command=on_save_project, width=52, height=28, fg_color="#2d6a4f").pack(side="right", padx=2)
 

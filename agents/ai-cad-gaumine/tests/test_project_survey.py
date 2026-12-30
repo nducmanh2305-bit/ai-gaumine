@@ -78,6 +78,39 @@ class TestProjectSurvey(unittest.TestCase):
         self.assertTrue(any("PHÒNG KHÁCH (20.0 m2 | H=3.00m)" in t for t in texts))
         self.assertTrue(any("Ban công trái" in t for t in texts))
 
+    def test_import_site_video_validation_and_fallback(self) -> None:
+        from unittest.mock import patch
+
+        from app.project import import_site_video
+
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as vid_tmp:
+            proj = ProjectData(project_name="Test Video")
+            bad = Path(vid_tmp) / "note.txt"
+            bad.write_text("not video", encoding="utf-8")
+            ok_bad, frames_bad, _ = import_site_video(proj, bad, Path(tmp))
+            self.assertFalse(ok_bad)
+            self.assertEqual(frames_bad, [])
+
+            mp4 = Path(vid_tmp) / "khao_sat.mp4"
+            mp4.write_bytes(b"mock mp4 bytes")
+            with (
+                patch("app.project.video_frames._extract_with_cv2", return_value=[]),
+                patch("app.project.video_frames._extract_with_ffmpeg", return_value=[]),
+            ):
+                ok_miss, _, msg_miss = import_site_video(proj, mp4, Path(tmp))
+                self.assertFalse(ok_miss)
+                self.assertIn("ffmpeg", msg_miss)
+
+            with patch(
+                "app.project.video_frames._extract_with_cv2",
+                return_value=["khao_sat_f01.jpg", "khao_sat_f02.jpg"],
+            ):
+                ok_good, frames_good, msg_good = import_site_video(proj, mp4, Path(tmp))
+                self.assertTrue(ok_good)
+                self.assertEqual(frames_good, ["khao_sat_f01.jpg", "khao_sat_f02.jpg"])
+                self.assertIn("2 ảnh", msg_good)
+                self.assertEqual(proj.site_photos, ["khao_sat_f01.jpg", "khao_sat_f02.jpg"])
+
 
 if __name__ == "__main__":
     unittest.main()
