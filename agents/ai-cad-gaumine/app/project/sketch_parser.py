@@ -24,20 +24,28 @@ def _pil_to_b64(im: Image.Image, max_width: int = 1600) -> str:
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def _pdf_first_page_to_b64(pdf_path: Path, max_width: int = 1600) -> str | None:
+def _pdf_first_page_to_b64(pdf_path: Path, max_width: int = 1600) -> tuple[str | None, list[str]]:
     """Best-effort render of PDF page 1 to base64 JPEG (PyMuPDF -> pypdfium2 -> pdftoppm/pypdf)."""
-    # 1. PyMuPDF (fitz) — crispest cross-platform PDF renderer on Windows
+    errors: list[str] = []
+
+    # 1. PyMuPDF (pymupdf or legacy fitz) — crispest cross-platform PDF renderer on Windows
     try:
-        import fitz  # type: ignore[import-untyped]
+        try:
+            import pymupdf as fitz  # type: ignore[import-untyped]
+        except ImportError:
+            import fitz  # type: ignore[import-untyped]
 
         with fitz.open(str(pdf_path)) as doc:
             if len(doc) > 0:
                 pix = doc[0].get_pixmap(dpi=150)
                 mode = "RGBA" if pix.alpha else "RGB"
                 im = Image.frombytes(mode, (pix.width, pix.height), pix.samples)
-                return _pil_to_b64(im, max_width=max_width)
-    except Exception:  # noqa: BLE001
-        pass
+                return _pil_to_b64(im, max_width=max_width), errors
+            errors.append("pymupdf: PDF không có trang nào")
+    except ImportError:
+        errors.append("pymupdf: chưa cài")
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"pymupdf: {exc}")
 
     # 2. pypdfium2 — lightweight pure-wheel PDF renderer
     try:
@@ -46,9 +54,11 @@ def _pdf_first_page_to_b64(pdf_path: Path, max_width: int = 1600) -> str | None:
         pdf = pdfium.PdfDocument(str(pdf_path))
         if len(pdf) > 0:
             im = pdf[0].render(scale=2.0).to_pil()
-            return _pil_to_b64(im, max_width=max_width)
-    except Exception:  # noqa: BLE001
-        pass
+            return _pil_to_b64(im, max_width=max_width), errors
+    except ImportError:
+        errors.append("pypdfium2: chưa cài")
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"pypdfium2: {exc}")
 
     # 3. Reuse existing repo helper (Poppler pdftoppm -> pypdf embedded images)
     try:
@@ -57,14 +67,16 @@ def _pdf_first_page_to_b64(pdf_path: Path, max_width: int = 1600) -> str | None:
         from app.screen_context.reference_store import extract_pdf_page_images
 
         with tempfile.TemporaryDirectory() as tmp:
-            ok, imgs, _ = extract_pdf_page_images(pdf_path, Path(tmp), max_pages=1, dpi=150)
+            ok, imgs, msg = extract_pdf_page_images(pdf_path, Path(tmp), max_pages=1, dpi=150)
             if ok and imgs:
                 with Image.open(imgs[0]) as im:
-                    return _pil_to_b64(im, max_width=max_width)
-    except Exception:  # noqa: BLE001
-        pass
+                    return _pil_to_b64(im, max_width=max_width), errors
+            if msg:
+                errors.append(f"fallback: {msg}")
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"fallback: {exc}")
 
-    return None
+    return None, errors
 
 
 def _pdf_extract_text(pdf_path: Path, max_pages: int = 2) -> str:
@@ -87,13 +99,21 @@ def load_document_for_vision(
     Returns ``(image_b64, extracted_text)``. PDFs try rendering page 1 first,
     and also extract embedded text if available.
     """
+    import sys
+
     src = Path(file_path)
     if src.suffix.lower() == ".pdf":
-        b64 = _pdf_first_page_to_b64(src, max_width=max_width)
+        render_res = _pdf_first_page_to_b64(src, max_width=max_width)
+        if isinstance(render_res, tuple):
+            b64, errors = render_res
+        else:
+            b64, errors = render_res, []
         text = _pdf_extract_text(src)
         if b64 is None and not text:
+            detail = "; ".join(errors) if errors else "thiếu thư viện PDF"
             raise ValueError(
-                f"Không đọc được nội dung PDF '{src.name}'. "
+                f"Không đọc được nội dung PDF '{src.name}' ({detail}).\n"
+                f"Python đang chạy: {sys.executable}\n"
                 "Hãy cài 'pymupdf' (pip install pymupdf) hoặc 'pypdf', "
                 "hoặc xuất trang Sổ đỏ sang ảnh .jpg/.png rồi chọn lại."
             )

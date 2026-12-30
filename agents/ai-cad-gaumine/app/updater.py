@@ -101,11 +101,16 @@ def _ensure_pdf_dependencies() -> str:
     import subprocess
     import sys
 
-    missing = [
-        pkg
-        for mod, pkg in (("fitz", "pymupdf>=1.24.0"), ("pypdf", "pypdf>=4.0.0"))
-        if importlib.util.find_spec(mod) is None
-    ]
+    has_mupdf = (
+        importlib.util.find_spec("pymupdf") is not None
+        or importlib.util.find_spec("fitz") is not None
+    )
+    has_pypdf = importlib.util.find_spec("pypdf") is not None
+    missing: list[str] = []
+    if not has_mupdf:
+        missing.append("pymupdf>=1.24.0")
+    if not has_pypdf:
+        missing.append("pypdf>=4.0.0")
     if not missing:
         return ""
     try:
@@ -118,9 +123,11 @@ def _ensure_pdf_dependencies() -> str:
         )
         if proc.returncode == 0:
             return f" (Đã tự cài hỗ trợ PDF: {', '.join(missing)})"
-    except Exception:  # noqa: BLE001
-        pass
-    return ""
+        err = (proc.stderr or proc.stdout or "").strip().splitlines()
+        hint = err[-1][:140] if err else f"exit {proc.returncode}"
+        return f" (Chưa tự cài được PDF: {hint})"
+    except Exception as exc:  # noqa: BLE001
+        return f" (Lỗi tự cài PDF: {exc})"
 
 
 def update_from_github(
