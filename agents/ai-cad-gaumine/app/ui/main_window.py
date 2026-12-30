@@ -22,6 +22,9 @@ from app.config import (
 from app.concept import (
     ConceptPackage,
     build_concept_prompt,
+    copy_concept_swatches,
+    delete_concept_package,
+    diff_concept_packages,
     export_concept_pdf,
     list_concept_packages,
     next_version_label,
@@ -730,12 +733,13 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     c_mid = ctk.CTkFrame(tab_concept, fg_color="transparent")
     c_mid.pack(fill="x", padx=6, pady=(2, 2))
     swatch_btn = ctk.CTkButton(
-        c_mid, text="Ảnh vật liệu", command=on_pick_swatches, width=96, height=26, fg_color="#0f766e"
+        c_mid, text="Ảnh vật liệu", command=on_pick_swatches, width=90, height=26, fg_color="#0f766e"
     )
-    swatch_btn.pack(side="left", padx=(0, 6))
+    swatch_btn.pack(side="left", padx=(0, 4))
 
     history_var = tk.StringVar(value="(Chưa có bản)")
     history_map: dict[str, ConceptPackage] = {}
+    history_list: list[ConceptPackage] = []
 
     def refresh_concept_history() -> None:
         concepts_dir = config.resolve_export_dir() / "CONCEPTS"
@@ -744,6 +748,8 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
             if p.project_name.strip().lower() == current_project.project_name.strip().lower()
         ]
         history_map.clear()
+        history_list.clear()
+        history_list.extend(pkgs)
         if not pkgs:
             history_menu.configure(values=["(Chưa có bản)"], state="disabled")
             history_var.set("(Chưa có bản)")
@@ -765,10 +771,42 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         latest_concept_pkg["pkg"] = pkg
         base_var.set(pkg.selected_base)
         concepts_dir = config.resolve_export_dir() / "CONCEPTS"
+        sw = [Path(x) for x in pkg.swatch_files if Path(x).is_file()] or concept_swatches or None
         json_p, _ = save_concept_package(pkg, concepts_dir)
         png_p = concepts_dir / f"{json_p.stem}.png"
-        render_concept_board(pkg, png_p, swatch_paths=concept_swatches or None)
+        render_concept_board(pkg, png_p, swatch_paths=sw)
         show_concept_board_popup(pkg, png_p)
+
+    def on_compare_concept_versions() -> None:
+        if len(history_list) < 2:
+            messagebox.showinfo("Chưa đủ bản", "Cần ít nhất 2 phiên bản Concept (VD: V1, V2) để so sánh.")
+            return
+        cur_pkg = history_map.get(history_var.get()) or history_list[-1]
+        idx = next((i for i, p in enumerate(history_list) if p.version == cur_pkg.version), len(history_list) - 1)
+        prev_pkg = history_list[idx - 1] if idx > 0 else history_list[-2]
+        if prev_pkg.version == cur_pkg.version:
+            messagebox.showinfo("Không có bản khác", "Hãy chọn 1 bản mới hơn để so sánh với bản trước đó.")
+            return
+        report = diff_concept_packages(prev_pkg, cur_pkg)
+        append_log(report)
+        messagebox.showinfo(f"So sánh {prev_pkg.version} → {cur_pkg.version}", report)
+
+    def on_delete_concept_version() -> None:
+        pkg = history_map.get(history_var.get())
+        if pkg is None:
+            messagebox.showinfo("Chưa chọn bản", "Chưa có phiên bản Concept nào để xóa.")
+            return
+        if not messagebox.askyesno(
+            "Xác nhận xóa Concept",
+            f"Xóa phiên bản {pkg.version} ({pkg.project_name})?\n(Sẽ xóa file .json/.md/.png/.pdf của bản này.)",
+        ):
+            return
+        concepts_dir = config.resolve_export_dir() / "CONCEPTS"
+        removed = delete_concept_package(pkg, concepts_dir)
+        if latest_concept_pkg.get("pkg") and latest_concept_pkg["pkg"].version == pkg.version:
+            latest_concept_pkg["pkg"] = None
+        refresh_concept_history()
+        append_log(f"Đã xóa Concept {pkg.version} ({removed} file).")
 
     def on_export_concept_pdf_click() -> None:
         pkg = history_map.get(history_var.get()) or latest_concept_pkg.get("pkg")
@@ -776,18 +814,21 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
             messagebox.showinfo("Chưa có Concept", "Hãy tạo hoặc chọn 1 phiên bản Concept trước khi xuất PDF.")
             return
         concepts_dir = config.resolve_export_dir() / "CONCEPTS"
+        sw = [Path(x) for x in pkg.swatch_files if Path(x).is_file()] or concept_swatches or None
         json_p, _ = save_concept_package(pkg, concepts_dir)
         pdf_p = concepts_dir / f"{json_p.stem}.pdf"
-        export_concept_pdf(pkg, pdf_p, swatch_paths=concept_swatches or None)
+        export_concept_pdf(pkg, pdf_p, swatch_paths=sw)
         append_log(f"Đã xuất PDF Concept trình khách hàng:\n- {pdf_p}")
         messagebox.showinfo("Đã xuất PDF Concept", f"Đã xuất file PDF:\n{pdf_p}")
 
     history_menu = ctk.CTkOptionMenu(
-        c_mid, variable=history_var, values=["(Chưa có bản)"], width=130, height=26, state="disabled"
+        c_mid, variable=history_var, values=["(Chưa có bản)"], width=112, height=26, state="disabled"
     )
-    history_menu.pack(side="left", padx=(0, 4))
-    ctk.CTkButton(c_mid, text="Xem", command=on_view_history_concept, width=52, height=26, fg_color="#3b4252").pack(side="left", padx=2)
-    ctk.CTkButton(c_mid, text="Xuất PDF", command=on_export_concept_pdf_click, width=78, height=26, fg_color="#8b2635").pack(side="right")
+    history_menu.pack(side="left", padx=(0, 3))
+    ctk.CTkButton(c_mid, text="Xem", command=on_view_history_concept, width=44, height=26, fg_color="#3b4252").pack(side="left", padx=2)
+    ctk.CTkButton(c_mid, text="So sánh", command=on_compare_concept_versions, width=62, height=26, fg_color="#4c566a").pack(side="left", padx=2)
+    ctk.CTkButton(c_mid, text="Xóa", command=on_delete_concept_version, width=42, height=26, fg_color="#7f1d1d").pack(side="left", padx=2)
+    ctk.CTkButton(c_mid, text="Xuất PDF", command=on_export_concept_pdf_click, width=72, height=26, fg_color="#8b2635").pack(side="right")
 
     def show_concept_board_popup(pkg: ConceptPackage, png_path: Path) -> None:
         from PIL import Image  # type: ignore[import-untyped]
@@ -862,11 +903,12 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                     iso_note=f"{len(list_references(company_iso_dir))} file ISO" if iso_ctx else "",
                     client_feedback=fb_txt,
                 )
+                pkg.swatch_files = copy_concept_swatches(concept_swatches, concepts_dir) if concept_swatches else []
                 latest_concept_pkg["pkg"] = pkg
                 base_var.set(pkg.selected_base)
                 json_p, md_p = save_concept_package(pkg, concepts_dir)
                 png_p = concepts_dir / f"{json_p.stem}.png"
-                render_concept_board(pkg, png_p, swatch_paths=concept_swatches or None)
+                render_concept_board(pkg, png_p, swatch_paths=pkg.swatch_files or None)
                 refresh_concept_history()
                 append_log(
                     f"Đã xuất Concept {version} ({pkg.selected_base} là Base):\n"
@@ -884,8 +926,9 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
             pkg.selected_base = base_var.get()
             pkg.status = "APPROVED"
             concepts_dir = config.resolve_export_dir() / "CONCEPTS"
+            sw = [Path(x) for x in pkg.swatch_files if Path(x).is_file()] or concept_swatches or None
             json_p, _ = save_concept_package(pkg, concepts_dir)
-            render_concept_board(pkg, concepts_dir / f"{json_p.stem}.png", swatch_paths=concept_swatches or None)
+            render_concept_board(pkg, concepts_dir / f"{json_p.stem}.png", swatch_paths=sw)
             current_project.stage = "3DNT"
             base_opt = next((o for o in pkg.options if o.code == pkg.selected_base), None)
             summary_txt = f"{pkg.project_name} — {pkg.version} • Base {pkg.selected_base}"

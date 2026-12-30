@@ -95,6 +95,58 @@ class TestConceptEngine(unittest.TestCase):
             self.assertTrue(pdf_p.is_file())
             self.assertTrue(pdf_p.read_bytes().startswith(b"%PDF"))
 
+    def test_swatch_persistence_diff_and_delete(self) -> None:
+        from app.concept import (
+            copy_concept_swatches,
+            delete_concept_package,
+            diff_concept_packages,
+            export_concept_pdf,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            src_sw = t / "da_travertine.jpg"
+            Image.new("RGB", (200, 150), (210, 200, 180)).save(src_sw, format="JPEG")
+            concepts_dir = t / "CONCEPTS"
+
+            saved_sw = copy_concept_swatches([src_sw], concepts_dir)
+            self.assertEqual(len(saved_sw), 1)
+            self.assertTrue(Path(saved_sw[0]).is_file())
+            self.assertIn("swatches", saved_sw[0])
+
+            pkg_v1 = parse_concept_reply("Bản đầu tiên", project_name="Spa Quận 1", version="V1")
+            pkg_v1.swatch_files = saved_sw
+            json_p, md_p = save_concept_package(pkg_v1, concepts_dir)
+            png_p = concepts_dir / f"{json_p.stem}.png"
+            pdf_p = concepts_dir / f"{json_p.stem}.pdf"
+            render_concept_board(pkg_v1, png_p, swatch_paths=pkg_v1.swatch_files)
+            export_concept_pdf(pkg_v1, pdf_p, swatch_paths=pkg_v1.swatch_files)
+
+            loaded = list_concept_packages(concepts_dir)
+            self.assertEqual(len(loaded), 1)
+            self.assertEqual(loaded[0].swatch_files, saved_sw)
+
+            pkg_v2 = parse_concept_reply("Bản cập nhật", project_name="Spa Quận 1", version="V2")
+            pkg_v2.selected_base = "PA2"
+            pkg_v2.client_feedback = "Đổi sang ánh sáng ấm hơn"
+            pkg_v2.options[0].title = "Tối ưu góc đón khách"
+            pkg_v2.options[0].moodboard_materials = "Đá travertine, gỗ tần bì"
+            diff_txt = diff_concept_packages(loaded[0], pkg_v2)
+            self.assertIn("PA1 → PA2", diff_txt)
+            self.assertIn("Đổi sang ánh sáng ấm hơn", diff_txt)
+            self.assertIn("swatch", diff_txt)
+            self.assertIn("đổi tên", diff_txt)
+
+            same_txt = diff_concept_packages(pkg_v1, pkg_v1)
+            self.assertIn("Không có thay đổi", same_txt)
+
+            removed = delete_concept_package(pkg_v1, concepts_dir)
+            self.assertEqual(removed, 4)
+            self.assertFalse(json_p.exists())
+            self.assertFalse(md_p.exists())
+            self.assertFalse(png_p.exists())
+            self.assertFalse(pdf_p.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

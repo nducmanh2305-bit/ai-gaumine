@@ -61,6 +61,7 @@ class ConceptPackage:
     selected_base: str = "PA1"
     persuasion_script: str = ""
     client_feedback: str = ""
+    swatch_files: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -75,6 +76,7 @@ class ConceptPackage:
             "selected_base": self.selected_base,
             "persuasion_script": self.persuasion_script,
             "client_feedback": self.client_feedback,
+            "swatch_files": list(self.swatch_files),
         }
 
     @classmethod
@@ -85,6 +87,8 @@ class ConceptPackage:
             for i, o in enumerate(raw_opts, start=1)
             if isinstance(o, dict)
         ]
+        raw_swatches = data.get("swatch_files", [])
+        swatches = [str(x).strip() for x in raw_swatches if str(x).strip()] if isinstance(raw_swatches, list) else []
         return cls(
             project_name=str(data.get("project_name", "Du an moi")).strip(),
             project_type=str(data.get("project_type", "Đa công trình")).strip(),
@@ -97,4 +101,5 @@ class ConceptPackage:
             selected_base=str(data.get("selected_base", "PA1")).strip().upper(),
             persuasion_script=str(data.get("persuasion_script", "")).strip(),
             client_feedback=str(data.get("client_feedback", "")).strip(),
+            swatch_files=swatches,
         )

@@ -207,3 +207,75 @@ def list_concept_packages(concepts_dir: Path) -> list[ConceptPackage]:
         except Exception:  # noqa: BLE001
             continue
     return items
+
+
+def copy_concept_swatches(swatch_paths: list[Path | str], concepts_dir: Path) -> list[str]:
+    """Copy selected material swatch images into CONCEPTS/swatches/ and return stored paths."""
+    import shutil
+
+    sw_dir = concepts_dir / "swatches"
+    sw_dir.mkdir(parents=True, exist_ok=True)
+    saved: list[str] = []
+    for raw in swatch_paths[:6]:
+        src = Path(raw)
+        if not src.is_file():
+            continue
+        dest = sw_dir / src.name
+        if src.resolve() != dest.resolve():
+            shutil.copy2(src, dest)
+        saved.append(str(dest))
+    return saved
+
+
+def diff_concept_packages(old_pkg: ConceptPackage, new_pkg: ConceptPackage) -> str:
+    """Summarize key changes between two Concept versions in concise Vietnamese."""
+    lines = [f"SO SÁNH CONCEPT {old_pkg.version} → {new_pkg.version} ({new_pkg.project_name})"]
+    changes = 0
+    if old_pkg.status != new_pkg.status:
+        lines.append(f"- Trạng thái: {old_pkg.status} → {new_pkg.status}")
+        changes += 1
+    if old_pkg.selected_base != new_pkg.selected_base:
+        lines.append(f"- Phương án Base: {old_pkg.selected_base} → {new_pkg.selected_base}")
+        changes += 1
+    if old_pkg.client_feedback != new_pkg.client_feedback and new_pkg.client_feedback:
+        lines.append(f"- Góp ý khách mới: {new_pkg.client_feedback}")
+        changes += 1
+    if len(old_pkg.swatch_files) != len(new_pkg.swatch_files):
+        lines.append(f"- Ảnh vật liệu (swatch): {len(old_pkg.swatch_files)} → {len(new_pkg.swatch_files)} ảnh")
+        changes += 1
+
+    old_opts = {o.code: o for o in old_pkg.options}
+    for new_o in new_pkg.options:
+        old_o = old_opts.get(new_o.code)
+        if old_o is None:
+            lines.append(f"- Thêm mới {new_o.code}: {new_o.title}")
+            changes += 1
+            continue
+        if old_o.title != new_o.title:
+            lines.append(f"- {new_o.code} đổi tên: '{old_o.title}' → '{new_o.title}'")
+            changes += 1
+        if old_o.functional_layout != new_o.functional_layout:
+            lines.append(f"- {new_o.code} cập nhật mặt bằng công năng.")
+            changes += 1
+        if old_o.moodboard_materials != new_o.moodboard_materials:
+            lines.append(f"- {new_o.code} cập nhật moodboard vật liệu.")
+            changes += 1
+
+    if changes == 0:
+        lines.append("→ Không có thay đổi nội dung đáng kể giữa 2 bản.")
+    return "\n".join(lines)
+
+
+def delete_concept_package(pkg: ConceptPackage, concepts_dir: Path) -> int:
+    """Remove JSON, Markdown, PNG, and PDF files for a specific Concept version."""
+    stem = f"{slugify_name(pkg.project_name)}_concept_{pkg.version.lower()}"
+    removed = 0
+    for ext in (".json", ".md", ".png", ".pdf"):
+        p = concepts_dir / f"{stem}{ext}"
+        if p.is_file():
+            try:
+                p.unlink()
+                removed += 1
+            except OSError:
+                continue
+    return removed
