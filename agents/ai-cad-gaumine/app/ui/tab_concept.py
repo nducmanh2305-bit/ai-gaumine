@@ -81,7 +81,7 @@ def build_concept_tab(parent: Any, ctx: UiContext) -> None:
     iso_count = len(list_references(ctx.company_iso_dir))
     iso_btn = ctx.ctk.CTkButton(
         c_top,
-        text=f"ISO ({iso_count})" if iso_count else "Nạp ISO công ty",
+        text=f"ISO ({iso_count})" if iso_count else "ISO",
         command=on_load_company_iso,
         width=118,
         height=28,
