@@ -288,7 +288,10 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
     rm_h_e = ctx.ctk.CTkEntry(rm_row, placeholder_text="Cao", width=55)
     rm_h_e.insert(0, "3000")
     rm_h_e.pack(side="left", padx=2)
-    rm_note_e = ctx.ctk.CTkEntry(rm_row, placeholder_text="Cửa đi/sổ, hkt 400x600, cột 220x400, dầm")
+    rm_note_e = ctx.ctk.CTkEntry(
+        rm_row,
+        placeholder_text="Cửa đi/sổ, hkt, cột, dầm, cos.d 2.85, thoát mưa/sàn",
+    )
     rm_note_e.pack(side="left", fill="x", expand=True, padx=(2, 0))
 
     rm_opts_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")

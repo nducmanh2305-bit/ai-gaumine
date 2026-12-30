@@ -15,6 +15,7 @@ SURVEY_LAYERS: tuple[tuple[str, int], ...] = (
     ("KT-HT-TUONG", 7),
     ("KT-HT-CUA", 4),
     ("KT-HT-KETCAU", 6),
+    ("KT-HT-MEP", 5),
     ("KT-HT-TEXT", 2),
     ("KT-HT-DIM", 8),
 )
@@ -110,7 +111,7 @@ def detect_out_of_bounds_rooms(
 
 
 def detect_openings(note: str) -> set[str]:
-    """Detect schematic architectural symbols requested in a room's Vietnamese note."""
+    """Detect schematic architectural & MEP symbols requested in a room's Vietnamese note."""
     low = (note or "").lower()
     found: set[str] = set()
     if any(k in low for k in ("cửa đi", "cua di", "cửa chính", "cua chinh", "door")):
@@ -121,8 +122,16 @@ def detect_openings(note: str) -> set[str]:
         found.add("shaft")
     if any(k in low for k in ("cột", "cot", "column", "trụ", "tru")):
         found.add("column")
-    if any(k in low for k in ("dầm", "dam", "đà", "beam")):
+    if any(k in low for k in ("dầm", "dam", "đà", "beam", "cos.d")):
         found.add("beam")
+    if any(k in low for k in ("bồn rửa", "bon rua", "chậu rửa", "chau rua", "lavabo")):
+        found.add("drain_sink")
+    if any(k in low for k in ("thoát mưa", "thoat mua", "nước mưa", "nuoc mua")):
+        found.add("drain_rain")
+    if any(k in low for k in ("máy giặt", "may giat", "vòi nước", "voi nuoc")):
+        found.add("drain_washer")
+    if any(k in low for k in ("thoát sàn", "thoat san", "phễu thu", "pheu thu")):
+        found.add("floor_drain")
     return found
 
 
@@ -149,6 +158,33 @@ def parse_symbol_sizes(note: str) -> dict[str, tuple[float, float]]:
         if w > 0 and h > 0:
             sizes[key] = (w, h)
     return sizes
+
+
+def parse_beam_elevation_m(note: str, ceiling_mm: float = 3000.0) -> float:
+    """Parse beam soffit elevation (m) from 'cos.d +2.875' or fall back to ceiling - 0.25m."""
+    match = re.search(r"(?:cos\.?\s*d|dầm\s*cao|dam\s*cao)\s*\+?(\d+(?:[.,]\d+)?)", (note or "").lower())
+    if match:
+        try:
+            val = float(match.group(1).replace(",", "."))
+            if 1.5 <= val <= 10.0:
+                return round(val, 3)
+        except ValueError:
+            pass
+    return round(max(1.8, (float(ceiling_mm) - 250.0) / 1000.0), 3)
+
+
+def _draw_elevation_symbol(cad: CadAdapter, center: Point2D, label: str) -> None:
+    """Draw a compact architectural ceiling/beam elevation symbol (circle + cross + label)."""
+    cx, cy = float(center[0]), float(center[1])
+    r = 75.0
+    oct_pts = [
+        (round(cx + r * math.cos(math.radians(a)), 1), round(cy + r * math.sin(math.radians(a)), 1))
+        for a in range(0, 360, 45)
+    ]
+    cad.add_polyline(oct_pts, closed=True, layer="KT-HT-TEXT")
+    cad.add_line((cx - r * 1.4, cy), (cx + r * 3.8, cy), layer="KT-HT-TEXT")
+    cad.add_line((cx, cy - r * 1.3), (cx, cy + r * 1.3), layer="KT-HT-TEXT")
+    cad.add_text(label, position=(cx + r * 1.25, cy + 25.0), height=95.0, layer="KT-HT-TEXT")
 
 
 def draw_room_schedule_table(
@@ -491,9 +527,33 @@ def draw_survey_floorplan(
                 height=100.0,
                 layer="KT-HT-TEXT",
             )
+            beam_elev_m = parse_beam_elevation_m(room.note, room.height_mm)
+            _draw_elevation_symbol(
+                cad,
+                (cur_x + length * 0.32, by0 + b_w / 2.0),
+                f"cos.d +{beam_elev_m:.3f}",
+            )
             symbol_count += 1
 
-        # Room tag (name, area, ceiling height, note)
+        # Existing MEP drain points (rain, sink, washer, floor drain) for HVAC condensate routing
+        mep_defs = (
+            ("drain_rain", "THOAT MUA", 0.18, 0.86),
+            ("drain_sink", "THOAT BON RUA", 0.50, 0.86),
+            ("drain_washer", "THOAT MAY GIAT", 0.82, 0.86),
+            ("floor_drain", "THOAT SAN", 0.82, 0.16),
+        )
+        for key, label, fx, fy in mep_defs:
+            if key in openings:
+                mx = cur_x + length * fx
+                my = cur_y + width * fy
+                mr = 65.0
+                cad.add_rectangle((mx - mr, my - mr), mr * 2.0, mr * 2.0, layer="KT-HT-MEP")
+                cad.add_line((mx - mr, my - mr), (mx + mr, my + mr), layer="KT-HT-MEP")
+                cad.add_line((mx - mr, my + mr), (mx + mr, my - mr), layer="KT-HT-MEP")
+                cad.add_text(label, position=(mx + mr + 35.0, my - 35.0), height=85.0, layer="KT-HT-MEP")
+                symbol_count += 1
+
+        # Room tag (name, area, ceiling height, cos.t symbol, note)
         cx = cur_x + length * 0.12
         cy = cur_y + width * 0.54
         cad.add_text(
@@ -501,6 +561,11 @@ def draw_survey_floorplan(
             position=(cx, cy),
             height=170.0,
             layer="KT-HT-TEXT",
+        )
+        _draw_elevation_symbol(
+            cad,
+            (cur_x + length * 0.18, cur_y + width * 0.74),
+            f"cos.t +{room.height_mm / 1000.0:.3f}",
         )
         if room.note:
             cad.add_text(

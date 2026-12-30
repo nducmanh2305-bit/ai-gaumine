@@ -602,6 +602,36 @@ class TestProjectSurvey(unittest.TestCase):
         # Outer plot rect + setback inner rect on KT-HT-RANHDAT
         plot_rects = [e for e in cad._entities if e.layer == "KT-HT-RANHDAT" and e.kind != "Text"]
         self.assertGreaterEqual(len(plot_rects), 2)
+    def test_elevation_symbols_and_mep_drains(self) -> None:
+        from app.cad_bridge import MockCadAdapter
+        from app.project.survey_drawer import detect_openings, draw_survey_floorplan, parse_beam_elevation_m
+
+        self.assertEqual(parse_beam_elevation_m("Dầm ngang, cos.d +2.875", 3080.0), 2.875)
+        self.assertEqual(parse_beam_elevation_m("Dầm giữa phòng", 3000.0), 2.75)
+
+        openings = detect_openings("Logia có thoát mưa, thoát máy giặt, bồn rửa, thoát sàn, cos.d 2.85")
+        self.assertTrue({"beam", "drain_rain", "drain_washer", "drain_sink", "floor_drain"}.issubset(openings))
+
+        cad = MockCadAdapter()
+        cad.connect()
+        rooms = [
+            RoomMeasurement(
+                name="Logia",
+                length_mm=3300.0,
+                width_mm=1200.0,
+                height_mm=3105.0,
+                note="dầm, cos.d +2.875, thoát mưa, thoát máy giặt",
+            )
+        ]
+        res = draw_survey_floorplan(cad, rooms, origin=(0.0, 0.0))
+        self.assertTrue(res.ok)
+        texts = [e.payload.get("text", "") for e in cad._entities if e.kind == "Text"]
+        self.assertIn("cos.t +3.105", texts)
+        self.assertIn("cos.d +2.875", texts)
+        self.assertIn("THOAT MUA", texts)
+        self.assertIn("THOAT MAY GIAT", texts)
+        mep_entities = [e for e in cad._entities if e.layer == "KT-HT-MEP"]
+        self.assertGreaterEqual(len(mep_entities), 4)
 
 
 if __name__ == "__main__":
