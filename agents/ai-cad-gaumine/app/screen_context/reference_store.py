@@ -10,7 +10,7 @@ from typing import Any
 
 
 SUPPORTED_EXTENSIONS: frozenset[str] = frozenset(
-    {".pdf", ".skp", ".png", ".jpg", ".jpeg", ".webp", ".txt", ".md"}
+    {".pdf", ".skp", ".dwg", ".png", ".jpg", ".jpeg", ".webp", ".txt", ".md"}
 )
 
 
@@ -63,6 +63,8 @@ def _classify_kind(ext: str) -> str:
         return "PDF_3DNT"
     if ext == ".skp":
         return "SKETCHUP_3D"
+    if ext == ".dwg":
+        return "DWG_ISO"
     if ext in {".png", ".jpg", ".jpeg", ".webp"}:
         return "IMAGE_3D"
     return "NOTE"
@@ -150,3 +152,109 @@ def build_reference_context(store_dir: Path | None = None, max_chars: int = 2000
             short = " ".join(excerpt.split())[:350]
             lines.append(f"  Trích nội dung: {short}")
     return "\n".join(lines)[:max_chars].strip()
+
+
+def _read_dwg_via_readonly_com(dwg_path: Path) -> tuple[list[tuple[str, int]], list[str], str] | None:
+    """Open a .dwg read-only in AutoCAD COM, read layers/blocks/units, and close without saving."""
+    import sys
+
+    if sys.platform != "win32":
+        return None
+    try:
+        import pythoncom  # type: ignore[import-untyped]
+        import win32com.client  # type: ignore[import-untyped]
+
+        pythoncom.CoInitialize()
+        app = win32com.client.GetActiveObject("AutoCAD.Application")
+        doc = app.Documents.Open(str(dwg_path.resolve()), True)
+        try:
+            layers: list[tuple[str, int]] = []
+            for i in range(doc.Layers.Count):
+                ly = doc.Layers.Item(i)
+                layers.append((str(ly.Name), int(ly.Color)))
+            blocks: list[str] = []
+            for i in range(doc.Blocks.Count):
+                blk = doc.Blocks.Item(i)
+                bname = str(blk.Name)
+                if not bname.startswith("*"):
+                    blocks.append(bname)
+            units = str(doc.GetVariable("INSUNITS"))
+            return layers, blocks, units
+        finally:
+            try:
+                doc.Close(False)
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def import_iso_from_dwg(
+    dwg_path: Path | str,
+    cad: Any | None = None,
+    iso_dir: Path | None = None,
+) -> tuple[bool, str]:
+    """Import a .dwg directly into the company ISO store and extract Layer/Block standards."""
+    src = Path(dwg_path)
+    if not src.is_file() or src.suffix.lower() != ".dwg":
+        return False, f"File không hợp lệ hoặc không phải .dwg: {src}"
+
+    base = iso_dir or default_reference_dir()
+    add_reference_files([src], note="Bản vẽ ISO gốc (.dwg)", store_dir=base)
+
+    layers: list[tuple[str, int]] = []
+    blocks: list[str] = []
+    units_note = ""
+
+    # 1. Reuse active connected CAD adapter if the chosen file is already active
+    if cad is not None and getattr(cad, "is_connected", lambda: False)():
+        try:
+            state = cad.get_drawing_state()
+            if state.drawing_name.lower() == src.name.lower():
+                layers = [(ly.name, int(ly.color_index)) for ly in state.layers]
+                blocks = list(state.block_names)
+                if not blocks:
+                    blocks = [b.name for b in cad.count_blocks()]
+        except Exception:  # noqa: BLE001
+            pass
+
+    # 2. Otherwise try opening read-only in AutoCAD COM on Windows
+    if not layers:
+        com_data = _read_dwg_via_readonly_com(src)
+        if com_data is not None:
+            layers, blocks, units_note = com_data
+
+    if not layers and not blocks:
+        return (
+            True,
+            f"Đã lưu '{src.name}' vào Kho ISO công ty.\n"
+            "Chưa đọc được Layer/Block tự động vì AutoCAD chưa mở — "
+            "bấm 'Mở AutoCAD' rồi chọn lại file .dwg này để trích xuất chuẩn Layer/Block.",
+        )
+
+    lines = [
+        f"# QUY CHUẨN ISO TRÍCH TỪ {src.name}",
+        f"- Tổng Layer: {len(layers)} | Tổng Block chuẩn: {len(blocks)}",
+    ]
+    if units_note:
+        lines.append(f"- INSUNITS: {units_note}")
+    lines.append("")
+    lines.append("## Danh sách Layer & Màu (ACI)")
+    for name, color_idx in layers[:120]:
+        lines.append(f"- {name} (màu {color_idx})")
+    if blocks:
+        lines.append("")
+        lines.append("## Danh sách Block chuẩn")
+        for bname in blocks[:120]:
+            lines.append(f"- {bname}")
+
+    md_path = base / f"{src.stem}_iso.md"
+    md_path.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
+    add_reference_files([md_path], note=f"Trích Layer/Block từ {src.name}", store_dir=base)
+    return (
+        True,
+        f"Đã nạp ISO từ '{src.name}'!\n"
+        f"- Trích được {len(layers)} Layer và {len(blocks)} Block chuẩn.\n"
+        f"- Đã lưu quy chuẩn tại: {md_path.name}",
+    )
+

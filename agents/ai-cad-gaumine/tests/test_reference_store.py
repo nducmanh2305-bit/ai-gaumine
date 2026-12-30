@@ -43,6 +43,34 @@ class TestReferenceStore(unittest.TestCase):
             self.assertEqual(list_references(store_dir=store), [])
             self.assertEqual(build_reference_context(store_dir=store), "")
 
+    def test_import_iso_from_dwg_extracts_layers_and_blocks(self) -> None:
+        from app.cad_bridge.mock_adapter import MockCadAdapter
+        from app.screen_context.reference_store import import_iso_from_dwg
+
+        with tempfile.TemporaryDirectory() as src_tmp, tempfile.TemporaryDirectory() as iso_tmp:
+            iso_dir = Path(iso_tmp)
+            dwg = Path(src_tmp) / "MockDrawing.dwg"
+            dwg.write_bytes(b"AC1032 mock dwg")
+
+            cad = MockCadAdapter(drawing_name="MockDrawing.dwg")
+            # When CAD is disconnected, .dwg is still archived with a helpful hint
+            ok_off, msg_off = import_iso_from_dwg(dwg, cad=cad, iso_dir=iso_dir)
+            self.assertTrue(ok_off)
+            self.assertIn("AutoCAD chưa mở", msg_off)
+
+            # When CAD is connected with the matching drawing, extract layers & blocks into _iso.md
+            cad.connect()
+            cad.ensure_layer("KT-ISO-TUONG", color_index=3, set_active=False)
+            cad.insert_named_box_block("BLK_CUA_DI", (0.0, 0.0), 900.0, 2200.0, layer="KT-ISO-TUONG")
+            ok_on, msg_on = import_iso_from_dwg(dwg, cad=cad, iso_dir=iso_dir)
+            self.assertTrue(ok_on)
+            self.assertIn("Layer", msg_on)
+            md_path = iso_dir / "MockDrawing_iso.md"
+            self.assertTrue(md_path.is_file())
+            md_txt = md_path.read_text(encoding="utf-8")
+            self.assertIn("KT-ISO-TUONG (màu 3)", md_txt)
+            self.assertIn("BLK_CUA_DI", md_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

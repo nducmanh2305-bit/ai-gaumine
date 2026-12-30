@@ -42,6 +42,7 @@ from app.screen_context.reference_store import (
     add_reference_files,
     build_reference_context,
     clear_references,
+    import_iso_from_dwg,
     list_references,
 )
 from app.screen_context.suggestion_card import (
@@ -347,14 +348,30 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         from tkinter import filedialog
 
         paths = filedialog.askopenfilenames(
-            title="Chọn file bộ ISO công ty",
-            filetypes=[("ISO / Quy chuẩn", "*.pdf *.txt *.md *.png *.jpg *.jpeg *.webp"), ("Tất cả file", "*.*")],
+            title="Chọn file bộ ISO công ty (.dwg / .pdf / .txt / .md)",
+            filetypes=[("ISO / Quy chuẩn", "*.dwg *.pdf *.txt *.md *.png *.jpg *.jpeg *.webp"), ("Tất cả file", "*.*")],
         )
         if not paths:
             return
-        added = add_reference_files(list(paths), note="ISO công ty", store_dir=company_iso_dir)
+        normal_paths: list[str] = []
+        messages: list[str] = []
+        for p in paths:
+            if str(p).lower().endswith(".dwg"):
+                ok, msg = import_iso_from_dwg(p, cad=cad, iso_dir=company_iso_dir)
+                messages.append(msg)
+                append_log(msg)
+                if not ok:
+                    messagebox.showwarning("Chưa trích được ISO .dwg", msg)
+            else:
+                normal_paths.append(p)
+        if normal_paths:
+            added = add_reference_files(normal_paths, note="ISO công ty", store_dir=company_iso_dir)
+            msg = f"Đã nạp {len(added)} tài liệu ISO công ty làm quy chuẩn Concept."
+            messages.append(msg)
+            append_log(msg)
         iso_btn.configure(text=f"ISO ({len(list_references(company_iso_dir))})")
-        append_log(f"Đã nạp {len(added)} tài liệu ISO công ty làm quy chuẩn Concept.")
+        if messages:
+            messagebox.showinfo("Kho ISO công ty", "\n\n".join(messages))
 
     iso_count = len(list_references(company_iso_dir))
     iso_btn = ctk.CTkButton(
