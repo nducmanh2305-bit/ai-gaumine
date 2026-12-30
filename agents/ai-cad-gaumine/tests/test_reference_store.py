@@ -137,6 +137,26 @@ class TestReferenceStore(unittest.TestCase):
             self.assertIn("noi_that.skp", txt)
             self.assertIn("Ưu tiên ánh sáng 3000K", txt)
 
+    def test_build_3dnt_hvac_suggestion_prompt(self) -> None:
+        from app.project import RoomMeasurement
+        from app.screen_context.reference_store import build_3dnt_hvac_suggestion_prompt
+
+        rooms = [RoomMeasurement(name="Phòng ngủ master", length_mm=4500, width_mm=4000, height_mm=2800)]
+        prompt = build_3dnt_hvac_suggestion_prompt(
+            project_name="Căn hộ A1",
+            rooms=rooms,
+            ref_context="[KHO THAM CHIẾU]: master_3d.pdf",
+            extra_note="Ưu tiên cassette phòng khách",
+        )
+        self.assertIn("Căn hộ A1", prompt)
+        self.assertIn("Phòng ngủ master: 18.0 m²", prompt)
+        self.assertIn("master_3d.pdf", prompt)
+        self.assertIn("DL", prompt)
+        self.assertIn("CS", prompt)
+        self.assertIn("OG", prompt)
+        self.assertIn("DN", prompt)
+        self.assertIn("Ưu tiên cassette phòng khách", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

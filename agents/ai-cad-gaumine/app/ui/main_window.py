@@ -177,6 +177,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     )
     prompt_box = ctk.CTkTextbox(tab_detail, height=82)
     prompt_box.pack(fill="x", padx=6, pady=4)
+    ctx.prompt_box = prompt_box
 
     def on_run_prompt() -> None:
         text = prompt_box.get("1.0", "end").strip()

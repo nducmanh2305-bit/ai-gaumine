@@ -54,3 +54,4 @@ class UiContext:
 
     # Tab 4 hooks
     refresh_state: Callable[[], None] = lambda: None
+    prompt_box: Any = None

@@ -13,9 +13,12 @@ from typing import Any
 from app.project import project_dir, slugify_name
 from app.screen_context.reference_store import (
     add_reference_files,
+    build_3dnt_hvac_suggestion_prompt,
+    build_reference_context,
     clear_references,
     export_3dnt_brief,
     extract_pdf_page_images,
+    get_reference_image_paths,
     list_references,
     remove_reference_file,
 )
@@ -172,13 +175,69 @@ def build_3dnt_tab(parent: Any, ctx: UiContext) -> None:
         refresh_3dnt_tab()
         ctx.append_log(f"Đã xóa Kho 3DNT của '{ctx.current_project.project_name}'.")
 
+    def on_ai_suggest_hvac_from_3dnt() -> None:
+        import base64
+
+        ctx.sync_project_fields()
+        p_dir = current_3dnt_dir()
+        ref_ctx = build_reference_context(store_dir=p_dir)
+        ref_imgs = get_reference_image_paths(p_dir) if p_dir.is_dir() else []
+        if not ctx.current_project.rooms and not ref_ctx and not ref_imgs:
+            messagebox.showinfo(
+                "Thiếu dữ liệu 3DNT",
+                "Hãy nhập ít nhất 1 phòng ở Tab 1 hoặc nạp ảnh/PDF vào kho 3DNT trước khi đề xuất điều hòa.",
+            )
+            return
+        img_b64: str | None = None
+        picked_img_name = ""
+        if ref_imgs:
+            try:
+                img_b64 = base64.b64encode(ref_imgs[0].read_bytes()).decode("ascii")
+                picked_img_name = ref_imgs[0].name
+            except OSError:
+                img_b64 = None
+        prompt = build_3dnt_hvac_suggestion_prompt(
+            project_name=ctx.current_project.project_name,
+            rooms=ctx.current_project.rooms,
+            ref_context=ref_ctx,
+            extra_note=ref3d_note_e.get(),
+        )
+        ai_3d_btn.configure(state="disabled", text="Đang đọc...")
+        img_hint = f" (kèm ảnh {picked_img_name})" if picked_img_name else ""
+        ctx.append_log(f"Đang đọc dữ liệu 3DNT{img_hint} để đề xuất danh sách điều hòa sang Tab 4...")
+        cur_state = ctx.cad.get_drawing_state()
+
+        def worker() -> None:
+            plan = ctx.executor.plan(prompt, screenshot_b64=img_b64, drawing_state=cur_state)
+
+            def finish() -> None:
+                ai_3d_btn.configure(state="normal", text="AI Đề xuất ĐH")
+                reply = (plan.reasoning or "").strip() or "(AI chưa trả về đề xuất.)"
+                p_dir.mkdir(parents=True, exist_ok=True)
+                out_md = p_dir / "hvac_from_3dnt.md"
+                out_md.write_text(
+                    f"# ĐỀ XUẤT ĐIỀU HÒA TỪ 3DNT — {ctx.current_project.project_name}\n\n{reply}\n",
+                    encoding="utf-8",
+                )
+                ctx.append_log(f"[AI Đề xuất ĐH từ 3DNT] (đã lưu {out_md.name}):\n{reply}")
+                if ctx.prompt_box is not None:
+                    ctx.prompt_box.delete("1.0", "end")
+                    ctx.prompt_box.insert("1.0", f"Triển khai bản vẽ điều hòa theo đề xuất 3DNT:\n{reply[:1200]}")
+                ctx.workflow_tabs.set("4. Hồ sơ CAD")
+
+            ctx.root.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
     d_act = ctx.ctk.CTkFrame(parent, fg_color="transparent")
     d_act.pack(fill="x", padx=6, pady=(4, 4))
-    ctx.ctk.CTkButton(d_act, text="+ Nạp PDF / SU", command=on_add_3dnt_files, height=32, fg_color="#0f766e").pack(side="left", fill="x", expand=True, padx=(0, 3))
-    pdf_btn = ctx.ctk.CTkButton(d_act, text="Tách ảnh PDF", command=on_extract_pdf_images, width=96, height=32, fg_color="#2b6cb0")
-    pdf_btn.pack(side="left", padx=3)
-    ctx.ctk.CTkButton(d_act, text="Xóa hết", command=on_clear_3dnt_files, width=62, height=32, fg_color="#8b2635").pack(side="left", padx=2)
-    ctx.ctk.CTkButton(d_act, text="Sang CAD →", command=lambda: ctx.workflow_tabs.set("4. Hồ sơ CAD"), width=98, height=32, fg_color="#1d4e89").pack(side="right", padx=(3, 0))
+    ctx.ctk.CTkButton(d_act, text="+ Nạp PDF/SU", command=on_add_3dnt_files, width=96, height=32, fg_color="#0f766e").pack(side="left", padx=(0, 2))
+    pdf_btn = ctx.ctk.CTkButton(d_act, text="Tách ảnh", command=on_extract_pdf_images, width=68, height=32, fg_color="#2b6cb0")
+    pdf_btn.pack(side="left", padx=2)
+    ai_3d_btn = ctx.ctk.CTkButton(d_act, text="AI Đề xuất ĐH", command=on_ai_suggest_hvac_from_3dnt, height=32, fg_color="#6b46c1")
+    ai_3d_btn.pack(side="left", fill="x", expand=True, padx=2)
+    ctx.ctk.CTkButton(d_act, text="Xóa hết", command=on_clear_3dnt_files, width=58, height=32, fg_color="#8b2635").pack(side="left", padx=2)
+    ctx.ctk.CTkButton(d_act, text="CAD →", command=lambda: ctx.workflow_tabs.set("4. Hồ sơ CAD"), width=56, height=32, fg_color="#1d4e89").pack(side="right", padx=(2, 0))
     refresh_3dnt_tab()
 
 

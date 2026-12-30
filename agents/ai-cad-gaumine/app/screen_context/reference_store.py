@@ -434,3 +434,40 @@ def export_3dnt_brief(
     out_path = store_dir / "3dnt_brief.md"
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out_path
+
+
+def build_3dnt_hvac_suggestion_prompt(
+    project_name: str,
+    rooms: list[Any],
+    ref_context: str = "",
+    extra_note: str = "",
+) -> str:
+    """Build a concise Vietnamese prompt for AI to propose AC units from 3DNT refs & rooms."""
+    lines = [
+        f"Bạn là kỹ sư HVAC & kiến trúc sư chủ trì cho dự án '{project_name}'.",
+        "Dựa trên ảnh/PDF 3DNT (nếu có kèm) và danh sách phòng hiện trạng dưới đây, "
+        "hãy ĐỀ XUẤT NGẮN GỌN danh sách điều hòa để triển khai sang bản vẽ CAD "
+        "(KHÔNG chạy tool nào, để actions=[]).",
+    ]
+    if rooms:
+        lines.append("\n[DANH SÁCH PHÒNG & DIỆN TÍCH (TAB 1)]:")
+        for r in rooms:
+            r_name = getattr(r, "name", "Phòng")
+            area = float(getattr(r, "area_m2", 0.0))
+            h_mm = float(getattr(r, "height_mm", 2800.0))
+            note = str(getattr(r, "note", "")).strip()
+            suffix = f" | {note}" if note else ""
+            lines.append(f"- {r_name}: {area:.1f} m² (cao {h_mm:.0f}mm){suffix}")
+    if ref_context.strip():
+        lines.append(f"\n{ref_context.strip()}")
+    if extra_note.strip():
+        lines.append(f"\n[GHI CHÚ THÊM]: {extra_note.strip()}")
+    lines.append(
+        "\n[YÊU CẦU TRẢ LỜI — SÚC TÍCH, MỖI MÁY 1 DÒNG]:\n"
+        "- Quy ước loại dàn lạnh: DL (treo tường), CS (cassette âm trần), OG (giấu trần nối ống gió), DN (dàn nóng).\n"
+        "- Tính sơ bộ ~600–700 BTU/m² và làm tròn về 9000 / 12000 / 18000 / 24000 BTU.\n"
+        "- Mẫu mỗi dòng: `AC01 | Phòng | Loại (DL/CS/OG) | BTU | Vị trí dàn lạnh & hướng gió | Vị trí DN | Điểm thoát nước ngưng`.\n"
+        "- Cuối cùng thêm 1–2 lưu ý thi công quan trọng (nếu có)."
+    )
+    return "\n".join(lines)
+
