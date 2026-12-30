@@ -34,16 +34,19 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
 
     root = ctk.CTk()
     root.title(f"{config.app_name} v{config.version}")
-    root.geometry("460x700")
+    root.geometry("480x720")
+    root.minsize(460, 660)
     root.attributes("-topmost", config.always_on_top)
 
-    # --- Top Status Bar ---
+    # --- Row 1: Top Status Bar ---
     top_frame = ctk.CTkFrame(root)
-    top_frame.pack(fill="x", padx=12, pady=(12, 6))
+    top_frame.pack(fill="x", padx=12, pady=(12, 4))
 
     status_var = tk.StringVar(value="Chưa kết nối AutoCAD")
-    status_label = ctk.CTkLabel(top_frame, textvariable=status_var, anchor="w")
-    status_label.pack(side="left", padx=8, pady=6, expand=True, fill="x")
+    status_label = ctk.CTkLabel(
+        top_frame, textvariable=status_var, anchor="w", font=("", 12, "bold")
+    )
+    status_label.pack(side="left", padx=10, pady=7, expand=True, fill="x")
 
     def toggle_topmost() -> None:
         root.attributes("-topmost", bool(topmost_var.get()))
@@ -52,7 +55,58 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     topmost_sw = ctk.CTkSwitch(
         top_frame, text="Ghim", variable=topmost_var, command=toggle_topmost, width=60
     )
-    topmost_sw.pack(side="right", padx=6)
+    topmost_sw.pack(side="right", padx=(4, 10), pady=7)
+
+    # --- Row 2: System Action Bar (3 equal columns, never clips) ---
+    sys_frame = ctk.CTkFrame(root, fg_color="transparent")
+    sys_frame.pack(fill="x", padx=12, pady=(2, 4))
+    for col in range(3):
+        sys_frame.grid_columnconfigure(col, weight=1, uniform="sysbtn")
+
+    def on_open_cad() -> None:
+        res = launch_autocad()
+        append_log(res.message)
+        if not res.ok:
+            messagebox.showerror("Không mở được AutoCAD", res.message)
+
+    open_cad_btn = ctk.CTkButton(
+        sys_frame,
+        text="Mở AutoCAD",
+        command=on_open_cad,
+        height=32,
+        fg_color="#1d4e89",
+        hover_color="#163b66",
+    )
+    open_cad_btn.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+
+    def on_install_plugin() -> None:
+        plugin_btn.configure(state="disabled", text="Đang cài...")
+        append_log("Đang build và cài đặt Plugin AutoCAD 2027 (.bundle)...")
+
+        def worker() -> None:
+            res = install_autocad_bundle()
+
+            def finish() -> None:
+                plugin_btn.configure(state="normal", text="Cài Plugin")
+                append_log(res.message)
+                if res.ok:
+                    messagebox.showinfo("Cài Plugin hoàn tất", res.message)
+                else:
+                    messagebox.showerror("Chưa cài được Plugin", res.message)
+
+            root.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    plugin_btn = ctk.CTkButton(
+        sys_frame,
+        text="Cài Plugin",
+        command=on_install_plugin,
+        height=32,
+        fg_color="#2d6a4f",
+        hover_color="#1b4332",
+    )
+    plugin_btn.grid(row=0, column=1, sticky="ew", padx=4)
 
     def on_update_app() -> None:
         update_btn.configure(state="disabled", text="Đang tải...")
@@ -79,56 +133,14 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         threading.Thread(target=worker, daemon=True).start()
 
     update_btn = ctk.CTkButton(
-        top_frame, text="Cập nhật", command=on_update_app, width=80, height=28
+        sys_frame,
+        text="Cập nhật",
+        command=on_update_app,
+        height=32,
+        fg_color="#3b4252",
+        hover_color="#4c566a",
     )
-    update_btn.pack(side="right", padx=(4, 2), pady=4)
-
-    def on_install_plugin() -> None:
-        plugin_btn.configure(state="disabled", text="Đang cài...")
-        append_log("Đang build và cài đặt Plugin AutoCAD 2027 (.bundle)...")
-
-        def worker() -> None:
-            res = install_autocad_bundle()
-
-            def finish() -> None:
-                plugin_btn.configure(state="normal", text="Cài Plugin")
-                append_log(res.message)
-                if res.ok:
-                    messagebox.showinfo("Cài Plugin hoàn tất", res.message)
-                else:
-                    messagebox.showerror("Chưa cài được Plugin", res.message)
-
-            root.after(0, finish)
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    plugin_btn = ctk.CTkButton(
-        top_frame,
-        text="Cài Plugin",
-        command=on_install_plugin,
-        width=84,
-        height=28,
-        fg_color="#2d6a4f",
-        hover_color="#1b4332",
-    )
-    plugin_btn.pack(side="right", padx=(2, 2), pady=4)
-
-    def on_open_cad() -> None:
-        res = launch_autocad()
-        append_log(res.message)
-        if not res.ok:
-            messagebox.showerror("Không mở được AutoCAD", res.message)
-
-    open_cad_btn = ctk.CTkButton(
-        top_frame,
-        text="Mở CAD",
-        command=on_open_cad,
-        width=74,
-        height=28,
-        fg_color="#1d4e89",
-        hover_color="#163b66",
-    )
-    open_cad_btn.pack(side="right", padx=(2, 2), pady=4)
+    update_btn.grid(row=0, column=2, sticky="ew", padx=(4, 0))
 
     doc_var = tk.StringVar(value="(Chưa có tab)")
 
