@@ -179,6 +179,26 @@ class TestProjectSurvey(unittest.TestCase):
             self.assertIn("TONG CONG", csv_txt)
             self.assertIn("27.5", csv_txt)
 
+            # Xây mới (plot-only) export
+            from app.project import PlotInfo
+
+            proj_new = ProjectData(
+                project_name="Hà Nội",
+                client_name="Gau",
+                project_mode="NEW",
+                plot=PlotInfo(length_mm=20000.0, width_mm=5000.0, target_build_m2=90.0, floors=1, note="Mặt tiền 5m"),
+                site_photos=["Thua_dat_100m2.pdf"],
+            )
+            md_n, csv_n = export_survey_report(proj_new, Path(tmp))
+            md_n_txt = md_n.read_text(encoding="utf-8")
+            self.assertIn("100.00 m²", md_n_txt)
+            self.assertIn("90.00 m²", md_n_txt)
+            self.assertIn("QCVN", md_n_txt)
+            self.assertIn("Thua_dat_100m2.pdf", md_n_txt)
+            csv_n_txt = csv_n.read_text(encoding="utf-8-sig")
+            self.assertIn("Dien tich dat (m2)", csv_n_txt)
+            self.assertIn("100.0", csv_n_txt)
+
     def test_door_and_window_edge_placement(self) -> None:
         from app.project import parse_sketch_rooms
 

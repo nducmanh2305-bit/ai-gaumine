@@ -711,13 +711,20 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
 
     def on_export_survey_report_click() -> None:
         sync_project_fields()
-        if not ctx.current_project.rooms:
-            messagebox.showwarning("Chưa có phòng", "Hãy thêm ít nhất 1 phòng trước khi xuất phiếu khảo sát.")
+        p = ctx.current_project
+        has_data = bool(p.rooms) or (p.project_mode == "NEW" and p.plot.is_set)
+        if not has_data:
+            msg = (
+                "Hãy nhập số đo đất (Dài × Rộng) hoặc bấm 'Check' trước khi xuất file."
+                if p.project_mode == "NEW"
+                else "Hãy thêm ít nhất 1 phòng trước khi xuất file."
+            )
+            messagebox.showwarning("Chưa có dữ liệu", msg)
             return
-        md_p, csv_p = export_survey_report(ctx.current_project, ctx.projects_dir)
-        msg = f"Đã xuất phiếu khảo sát hiện trạng:\n- Markdown: {md_p}\n- Excel CSV: {csv_p}"
+        md_p, csv_p = export_survey_report(p, ctx.projects_dir)
+        msg = f"Đã xuất file hiện trạng:\n- Markdown: {md_p}\n- Excel CSV: {csv_p}"
         ctx.append_log(msg)
-        messagebox.showinfo("Đã xuất phiếu khảo sát", msg)
+        messagebox.showinfo("Đã xuất file", msg)
 
     rm_btn_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
     rm_btn_row.pack(fill="x", padx=6, pady=(2, 4))
@@ -725,7 +732,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
     add_room_btn.pack(side="left", padx=(0, 3))
     ctx.ctk.CTkButton(rm_btn_row, text="+ Hiện trạng", command=on_import_site_photos, width=88, height=28, fg_color="#0f766e").pack(side="left", padx=2)
     ctx.ctk.CTkButton(rm_btn_row, text="Mở file", command=on_open_site_photos_dir, width=58, height=28, fg_color="#3b4252").pack(side="left", padx=2)
-    ctx.ctk.CTkButton(rm_btn_row, text="Xuất KS", command=on_export_survey_report_click, width=64, height=28, fg_color="#2b6cb0").pack(side="left", padx=2)
+    ctx.ctk.CTkButton(rm_btn_row, text="Xuất file", command=on_export_survey_report_click, width=64, height=28, fg_color="#2b6cb0").pack(side="left", padx=2)
     ctx.ctk.CTkButton(rm_btn_row, text="Mở", command=on_open_project, width=42, height=28, fg_color="#3b4252").pack(side="right", padx=(2, 0))
     ctx.ctk.CTkButton(rm_btn_row, text="Lưu", command=on_save_project, width=46, height=28, fg_color="#2d6a4f").pack(side="right", padx=2)
 

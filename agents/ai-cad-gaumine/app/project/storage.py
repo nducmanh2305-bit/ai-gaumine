@@ -89,6 +89,56 @@ def export_survey_report(project: ProjectData, projects_dir: Path) -> tuple[Path
     md_path = target_dir / "survey_report.md"
     csv_path = target_dir / "survey_report.csv"
 
+    is_new_plot_only = project.project_mode == "NEW" or (not project.rooms and project.plot.is_set)
+    if is_new_plot_only and not project.rooms:
+        p = project.plot
+        qcvn_txt = (
+            "Dat" if p.is_coverage_valid else f"VUOT QCVN {p.max_coverage_pct:.0f}%"
+        ) if p.target_build_m2 > 0 else f"Max QCVN {p.max_coverage_pct:.0f}%"
+        lines = [
+            f"# PHIẾU KHẢO SÁT KHU ĐẤT — {project.project_name}",
+            f"- **Hạng mục:** Xây mới",
+            f"- **Khách hàng:** {project.client_name or '(Chưa nhập)'}",
+            f"- **Ngày tạo:** {project.created_at}",
+            f"- **File đính kèm hiện trạng:** {len(project.site_photos)} file",
+            "",
+            "| Hạng mục | Giá trị | Ghi chú |",
+            "|---|---:|---|",
+            f"| Chiều dài đất | {p.length_mm / 1000.0:.2f} m | {p.length_mm:.0f} mm |",
+            f"| Chiều rộng đất | {p.width_mm / 1000.0:.2f} m | {p.width_mm:.0f} mm |",
+            f"| Diện tích đất | {p.area_m2:.2f} m² | Chữ nhật |",
+            f"| Diện tích XD | {p.target_build_m2:.2f} m² | {p.coverage_pct:.1f}% ({qcvn_txt}) |",
+            f"| Tối đa theo QCVN 01:2021 | {p.max_build_m2:.2f} m² | {p.max_coverage_pct:.1f}% |",
+            f"| Diện tích sân / còn lại | {p.yard_m2:.2f} m² | — |",
+            f"| Số tầng | {p.floors} | Tổng sàn ≈ {p.total_floor_m2:.2f} m² |",
+        ]
+        if p.note:
+            lines.append("")
+            lines.append(f"**Ghi chú đất:** {p.note}")
+        if project.site_photos:
+            lines.append("")
+            lines.append("## Danh sách file hiện trạng (`site_photos/`)")
+            for photo in project.site_photos:
+                lines.append(f"- {photo}")
+        md_path.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
+
+        with csv_path.open("w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.writer(f)
+            writer.writerow(["Hang muc", "Gia tri", "Ghi chu"])
+            writer.writerow(["Ten du an", project.project_name, "Xay moi"])
+            writer.writerow(["Khach hang", project.client_name, project.created_at])
+            writer.writerow(["Chieu dai dat (m)", round(p.length_mm / 1000.0, 2), f"{p.length_mm:.0f} mm"])
+            writer.writerow(["Chieu rong dat (m)", round(p.width_mm / 1000.0, 2), f"{p.width_mm:.0f} mm"])
+            writer.writerow(["Dien tich dat (m2)", p.area_m2, ""])
+            writer.writerow(["Dien tich XD (m2)", p.target_build_m2, f"{p.coverage_pct:.1f}% ({qcvn_txt})"])
+            writer.writerow(["Toi da QCVN 01:2021 (m2)", p.max_build_m2, f"{p.max_coverage_pct:.1f}%"])
+            writer.writerow(["Dien tich san (m2)", p.yard_m2, ""])
+            writer.writerow(["So tang", p.floors, f"Tong san ~ {p.total_floor_m2:.2f} m2"])
+            if p.note:
+                writer.writerow(["Ghi chu dat", p.note, ""])
+            writer.writerow(["File dinh kem", len(project.site_photos), "; ".join(project.site_photos)])
+        return md_path, csv_path
+
     total_area = round(sum(r.area_m2 for r in project.rooms), 2)
 
     # Markdown report
@@ -97,7 +147,7 @@ def export_survey_report(project: ProjectData, projects_dir: Path) -> tuple[Path
         f"- **Khách hàng:** {project.client_name or '(Chưa nhập)'}",
         f"- **Ngày tạo:** {project.created_at}",
         f"- **Số phòng:** {len(project.rooms)} | **Tổng diện tích:** {total_area:.2f} m²",
-        f"- **Ảnh / Frame video hiện trạng:** {len(project.site_photos)} file",
+        f"- **File hiện trạng:** {len(project.site_photos)} file",
         "",
         "| STT | Tên phòng | Dài (mm) | Rộng (mm) | Cao (mm) | DT (m²) | Tường (mm) | Ghép | Ghi chú |",
         "|---:|---|---:|---:|---:|---:|---:|---|---|",
@@ -111,7 +161,7 @@ def export_survey_report(project: ProjectData, projects_dir: Path) -> tuple[Path
         )
     if project.site_photos:
         lines.append("")
-        lines.append("## Danh sách ảnh hiện trạng (`site_photos/`)")
+        lines.append("## Danh sách file hiện trạng (`site_photos/`)")
         for photo in project.site_photos:
             lines.append(f"- {photo}")
     md_path.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
@@ -135,7 +185,7 @@ def export_survey_report(project: ProjectData, projects_dir: Path) -> tuple[Path
                 r.attach_dir if idx > 1 else "START",
                 r.note,
             ])
-        writer.writerow(["", "TONG CONG", "", "", "", total_area, "", "", f"{len(project.site_photos)} anh hien trang"])
+        writer.writerow(["", "TONG CONG", "", "", "", total_area, "", "", f"{len(project.site_photos)} file hien trang"])
 
     return md_path, csv_path
 
