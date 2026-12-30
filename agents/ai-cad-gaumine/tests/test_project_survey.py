@@ -1,0 +1,83 @@
+"""Unit tests for the 4-stage project models, storage, and survey CAD floorplan drawer."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from app.cad_bridge.mock_adapter import MockCadAdapter
+from app.project import (
+    ProjectData,
+    RoomMeasurement,
+    draw_survey_floorplan,
+    import_site_photos,
+    list_projects,
+    load_project,
+    save_project,
+    slugify_name,
+)
+
+
+class TestProjectSurvey(unittest.TestCase):
+    def test_slugify_and_storage_roundtrip(self) -> None:
+        self.assertEqual(slugify_name("Căn hộ Chị Trang - Q7"), "can_ho_chi_trang_q7")
+
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as photo_tmp:
+            projects_dir = Path(tmp)
+            photo = Path(photo_tmp) / "hien_trang_01.jpg"
+            photo.write_bytes(b"\xff\xd8\xff\xd9")
+
+            proj = ProjectData(
+                project_name="Căn hộ Chị Trang",
+                client_name="Chị Trang",
+                rooms=[
+                    RoomMeasurement("Phòng khách", 5000.0, 4000.0, 3000.0, "Cửa kính logia"),
+                    RoomMeasurement("PN Master", 4000.0, 3500.0, 3000.0, "Cửa WC phải"),
+                ],
+                concept_notes="Tối giản, ấm áp",
+            )
+            saved_path = save_project(proj, projects_dir)
+            self.assertTrue(saved_path.is_file())
+
+            added = import_site_photos(proj, [photo], projects_dir)
+            self.assertEqual(added, ["hien_trang_01.jpg"])
+
+            loaded = load_project(saved_path)
+            self.assertEqual(loaded.project_name, "Căn hộ Chị Trang")
+            self.assertEqual(len(loaded.rooms), 2)
+            self.assertEqual(loaded.rooms[0].area_m2, 20.0)
+            self.assertEqual(loaded.site_photos, ["hien_trang_01.jpg"])
+            self.assertEqual(len(list_projects(projects_dir)), 1)
+
+    def test_draw_survey_floorplan_requires_connection_and_rooms(self) -> None:
+        cad = MockCadAdapter()
+        rooms = [RoomMeasurement("Phòng ngủ", 4000.0, 3000.0, 2900.0)]
+        self.assertFalse(draw_survey_floorplan(cad, rooms).ok)
+
+        cad.connect()
+        self.assertFalse(draw_survey_floorplan(cad, []).ok)
+
+    def test_draw_survey_floorplan_creates_layers_rooms_tags_and_dims(self) -> None:
+        cad = MockCadAdapter()
+        cad.connect()
+        rooms = [
+            RoomMeasurement("Phòng khách", 5000.0, 4000.0, 3000.0, "Ban công trái"),
+            RoomMeasurement("PN Master", 4000.0, 3500.0, 3000.0),
+        ]
+        res = draw_survey_floorplan(cad, rooms)
+        self.assertTrue(res.ok)
+        self.assertEqual(res.data["room_count"], 2)
+        self.assertEqual(res.data["total_area_m2"], 34.0)
+
+        state = cad.get_drawing_state()
+        layer_names = {l.name for l in state.layers}
+        self.assertTrue({"KT-HT-TUONG", "KT-HT-TEXT", "KT-HT-DIM"}.issubset(layer_names))
+
+        texts = [e.payload.get("text", "") for e in cad._entities if e.kind == "Text"]
+        self.assertTrue(any("PHÒNG KHÁCH (20.0 m2 | H=3.00m)" in t for t in texts))
+        self.assertTrue(any("Ban công trái" in t for t in texts))
+
+
+if __name__ == "__main__":
+    unittest.main()

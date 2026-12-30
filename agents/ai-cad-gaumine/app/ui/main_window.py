@@ -19,6 +19,15 @@ from app.config import (
     AppConfig,
     save_local_settings,
 )
+from app.project import (
+    ProjectData,
+    RoomMeasurement,
+    draw_survey_floorplan,
+    import_site_photos,
+    load_project,
+    resolve_projects_dir,
+    save_project,
+)
 from app.screen_context import capture_primary_screen, save_capture_to_dir
 from app.screen_context.reference_store import (
     add_reference_files,
@@ -46,8 +55,8 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
 
     root = ctk.CTk()
     root.title(f"{config.app_name} v{config.version}")
-    root.geometry("480x720")
-    root.minsize(460, 660)
+    root.geometry("520x770")
+    root.minsize(480, 690)
     root.attributes("-topmost", config.always_on_top)
 
     # --- Row 1: Top Status Bar ---
@@ -154,6 +163,222 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     )
     update_btn.grid(row=0, column=2, sticky="ew", padx=(4, 0))
 
+    # --- 4-Stage Studio Workflow Tabs ---
+    current_project = ProjectData(project_name="Du an moi")
+    projects_dir = resolve_projects_dir(config)
+
+    workflow_tabs = ctk.CTkTabview(root, height=340)
+    workflow_tabs.pack(fill="x", padx=12, pady=(4, 2))
+    tab_survey = workflow_tabs.add("1. Hiện trạng")
+    tab_concept = workflow_tabs.add("2. Concept")
+    tab_3dnt = workflow_tabs.add("3. 3DNT")
+    tab_detail = workflow_tabs.add("4. Hồ sơ CAD")
+    workflow_tabs.set("1. Hiện trạng")
+
+    # ---- TAB 1: HIỆN TRẠNG & ĐO ĐẠC -> MẶT BẰNG CAD ----
+    p_row = ctk.CTkFrame(tab_survey, fg_color="transparent")
+    p_row.pack(fill="x", padx=6, pady=(4, 2))
+    proj_name_entry = ctk.CTkEntry(p_row, placeholder_text="Tên dự án / công trình")
+    proj_name_entry.pack(side="left", fill="x", expand=True, padx=(0, 4))
+    client_entry = ctk.CTkEntry(p_row, placeholder_text="Khách hàng", width=150)
+    client_entry.pack(side="right")
+
+    rm_row = ctk.CTkFrame(tab_survey, fg_color="transparent")
+    rm_row.pack(fill="x", padx=6, pady=(4, 2))
+    rm_name_e = ctk.CTkEntry(rm_row, placeholder_text="Tên phòng", width=115)
+    rm_name_e.pack(side="left", padx=(0, 3))
+    rm_len_e = ctk.CTkEntry(rm_row, placeholder_text="Dài mm", width=70)
+    rm_len_e.pack(side="left", padx=2)
+    rm_wid_e = ctk.CTkEntry(rm_row, placeholder_text="Rộng mm", width=70)
+    rm_wid_e.pack(side="left", padx=2)
+    rm_h_e = ctk.CTkEntry(rm_row, placeholder_text="Cao", width=55)
+    rm_h_e.insert(0, "3000")
+    rm_h_e.pack(side="left", padx=2)
+    rm_note_e = ctk.CTkEntry(rm_row, placeholder_text="Cửa/Ghi chú")
+    rm_note_e.pack(side="left", fill="x", expand=True, padx=(2, 0))
+
+    rooms_box = ctk.CTkTextbox(tab_survey, height=110)
+    rooms_box.pack(fill="x", padx=6, pady=(4, 4))
+
+    def sync_project_fields() -> None:
+        p_name = proj_name_entry.get().strip()
+        if p_name:
+            current_project.project_name = p_name
+        current_project.client_name = client_entry.get().strip()
+
+    def refresh_rooms_box() -> None:
+        rooms_box.delete("1.0", "end")
+        if not current_project.rooms:
+            rooms_box.insert("end", "(Chưa có phòng nào. Nhập thông số phía trên rồi bấm '+ Thêm phòng'.)\n")
+        else:
+            total = sum(r.area_m2 for r in current_project.rooms)
+            for idx, r in enumerate(current_project.rooms, start=1):
+                note_txt = f" | {r.note}" if r.note else ""
+                rooms_box.insert(
+                    "end",
+                    f"{idx}. {r.name}: {r.length_mm:.0f}×{r.width_mm:.0f}×{r.height_mm:.0f} mm ({r.area_m2:.1f} m²){note_txt}\n",
+                )
+            rooms_box.insert("end", f"→ Tổng diện tích: {total:.1f} m² | Ảnh hiện trạng: {len(current_project.site_photos)} file\n")
+
+    def on_add_room() -> None:
+        name = rm_name_e.get().strip() or f"Phòng {len(current_project.rooms) + 1}"
+        try:
+            length = float(rm_len_e.get().strip())
+            width = float(rm_wid_e.get().strip())
+            height = float(rm_h_e.get().strip() or 3000.0)
+        except ValueError:
+            messagebox.showwarning("Sai định dạng số", "Dài, Rộng, Cao phải là số (đơn vị mm).")
+            return
+        if length <= 0 or width <= 0:
+            messagebox.showwarning("Sai kích thước", "Chiều Dài và Rộng phải lớn hơn 0.")
+            return
+        current_project.rooms.append(
+            RoomMeasurement(
+                name=name,
+                length_mm=length,
+                width_mm=width,
+                height_mm=height,
+                note=rm_note_e.get().strip(),
+            )
+        )
+        rm_name_e.delete(0, "end")
+        rm_len_e.delete(0, "end")
+        rm_wid_e.delete(0, "end")
+        rm_note_e.delete(0, "end")
+        refresh_rooms_box()
+
+    def on_clear_rooms() -> None:
+        current_project.rooms.clear()
+        refresh_rooms_box()
+
+    def on_import_site_photos() -> None:
+        from tkinter import filedialog
+
+        sync_project_fields()
+        paths = filedialog.askopenfilenames(
+            title="Chọn ảnh hiện trạng",
+            filetypes=[("Ảnh hiện trạng", "*.jpg *.jpeg *.png *.webp *.bmp"), ("Tất cả file", "*.*")],
+        )
+        if not paths:
+            return
+        added = import_site_photos(current_project, list(paths), projects_dir)
+        refresh_rooms_box()
+        append_log(f"Đã lưu {len(added)} ảnh hiện trạng vào dự án '{current_project.project_name}'.")
+
+    def on_save_project() -> None:
+        sync_project_fields()
+        current_project.concept_notes = concept_note_box.get("1.0", "end").strip()
+        p_path = save_project(current_project, projects_dir)
+        append_log(f"Đã lưu hồ sơ dự án: {p_path}")
+
+    def on_open_project() -> None:
+        from tkinter import filedialog
+
+        path = filedialog.askopenfilename(
+            title="Mở file project.json",
+            filetypes=[("Project JSON", "project.json *.json")],
+        )
+        if not path:
+            return
+        loaded = load_project(Path(path))
+        current_project.project_name = loaded.project_name
+        current_project.client_name = loaded.client_name
+        current_project.stage = loaded.stage
+        current_project.brief = loaded.brief
+        current_project.rooms = loaded.rooms
+        current_project.site_photos = loaded.site_photos
+        current_project.concept_notes = loaded.concept_notes
+        proj_name_entry.delete(0, "end")
+        proj_name_entry.insert(0, loaded.project_name)
+        client_entry.delete(0, "end")
+        client_entry.insert(0, loaded.client_name)
+        concept_note_box.delete("1.0", "end")
+        concept_note_box.insert("1.0", loaded.concept_notes)
+        refresh_rooms_box()
+        append_log(f"Đã mở dự án: {loaded.project_name} ({len(loaded.rooms)} phòng).")
+
+    def on_draw_survey_cad() -> None:
+        res = draw_survey_floorplan(cad, current_project.rooms)
+        append_log(res.message)
+        if res.ok:
+            messagebox.showinfo("Đã dựng mặt bằng hiện trạng", res.message)
+        else:
+            messagebox.showwarning("Chưa dựng được mặt bằng", res.message)
+
+    rm_btn_row = ctk.CTkFrame(tab_survey, fg_color="transparent")
+    rm_btn_row.pack(fill="x", padx=6, pady=(2, 4))
+    ctk.CTkButton(rm_btn_row, text="+ Thêm phòng", command=on_add_room, width=102, height=28).pack(side="left", padx=(0, 4))
+    ctk.CTkButton(rm_btn_row, text="Xóa phòng", command=on_clear_rooms, width=82, height=28, fg_color="#3b4252").pack(side="left", padx=2)
+    ctk.CTkButton(rm_btn_row, text="Ảnh hiện trạng", command=on_import_site_photos, width=104, height=28, fg_color="#0f766e").pack(side="left", padx=4)
+    ctk.CTkButton(rm_btn_row, text="Mở", command=on_open_project, width=48, height=28, fg_color="#3b4252").pack(side="right", padx=(2, 0))
+    ctk.CTkButton(rm_btn_row, text="Lưu", command=on_save_project, width=52, height=28, fg_color="#2d6a4f").pack(side="right", padx=2)
+
+    s1_act = ctk.CTkFrame(tab_survey, fg_color="transparent")
+    s1_act.pack(fill="x", padx=6, pady=(2, 4))
+    ctk.CTkButton(s1_act, text="Dựng mặt bằng hiện trạng CAD", command=on_draw_survey_cad, height=32).pack(side="left", fill="x", expand=True, padx=(0, 4))
+    ctk.CTkButton(s1_act, text="Sang Concept →", command=lambda: workflow_tabs.set("2. Concept"), width=124, height=32, fg_color="#1d4e89").pack(side="right")
+    refresh_rooms_box()
+
+    # ---- TAB 2: TRIỂN KHAI CONCEPT ----
+    ctk.CTkLabel(
+        tab_concept,
+        text="Đề bài / định hướng Concept (công năng, nội thất, phong cách, lưu ý khách hàng):",
+        anchor="w",
+    ).pack(fill="x", padx=6, pady=(6, 2))
+    concept_note_box = ctk.CTkTextbox(tab_concept, height=160)
+    concept_note_box.pack(fill="both", expand=True, padx=6, pady=4)
+    c_act = ctk.CTkFrame(tab_concept, fg_color="transparent")
+    c_act.pack(fill="x", padx=6, pady=(4, 4))
+    ctk.CTkButton(c_act, text="Lưu Concept", command=on_save_project, width=106, height=32, fg_color="#2d6a4f").pack(side="left", padx=(0, 4))
+    ctk.CTkButton(c_act, text="Tạo ảnh gợi ý", command=lambda: on_generate_suggestion_image(), height=32, fg_color="#0f766e").pack(side="left", fill="x", expand=True, padx=4)
+    ctk.CTkButton(c_act, text="Sang 3DNT →", command=lambda: workflow_tabs.set("3. 3DNT"), width=116, height=32, fg_color="#1d4e89").pack(side="right", padx=(4, 0))
+
+    # ---- TAB 3: VẼ 3DNT (KHO SKETCHUP & PDF 3DNT) ----
+    ref3d_note_e = ctk.CTkEntry(
+        tab_3dnt,
+        placeholder_text="Ghi chú nhanh (VD: PN con gái AC trên cửa sổ, thoát về WC)",
+    )
+    ref3d_note_e.pack(fill="x", padx=6, pady=(6, 4))
+    ref3d_box = ctk.CTkTextbox(tab_3dnt, height=150)
+    ref3d_box.pack(fill="both", expand=True, padx=6, pady=4)
+
+    def refresh_3dnt_tab() -> None:
+        ref3d_box.delete("1.0", "end")
+        items = list_references()
+        if not items:
+            ref3d_box.insert("end", "(Chưa có file 3DNT / SketchUp nào. Bấm '+ Nạp PDF / SU / Ảnh'.)\n")
+            return
+        for it in items:
+            note_txt = f" — {it['note']}" if it.get("note") else ""
+            ref3d_box.insert("end", f"• [{it.get('kind')}] {it.get('name')} ({it.get('size_kb')} KB){note_txt}\n")
+
+    def on_add_3dnt_files() -> None:
+        from tkinter import filedialog
+
+        paths = filedialog.askopenfilenames(
+            title="Chọn file 3DNT PDF / SketchUp / Ảnh 3D",
+            filetypes=[("Tài liệu 3DNT / SU", "*.pdf *.skp *.png *.jpg *.jpeg *.webp *.txt *.md"), ("Tất cả file", "*.*")],
+        )
+        if not paths:
+            return
+        added = add_reference_files(list(paths), note=ref3d_note_e.get())
+        ref3d_note_e.delete(0, "end")
+        refresh_3dnt_tab()
+        append_log(f"Đã nạp {len(added)} file vào Kho 3DNT / SU.")
+
+    def on_clear_3dnt_files() -> None:
+        clear_references()
+        refresh_3dnt_tab()
+        append_log("Đã xóa Kho 3DNT / SU.")
+
+    d_act = ctk.CTkFrame(tab_3dnt, fg_color="transparent")
+    d_act.pack(fill="x", padx=6, pady=(4, 4))
+    ctk.CTkButton(d_act, text="+ Nạp PDF / SU / Ảnh", command=on_add_3dnt_files, height=32, fg_color="#0f766e").pack(side="left", fill="x", expand=True, padx=(0, 4))
+    ctk.CTkButton(d_act, text="Xóa kho", command=on_clear_3dnt_files, width=78, height=32, fg_color="#8b2635").pack(side="left", padx=2)
+    ctk.CTkButton(d_act, text="Sang Hồ sơ CAD →", command=lambda: workflow_tabs.set("4. Hồ sơ CAD"), width=136, height=32, fg_color="#1d4e89").pack(side="right", padx=(4, 0))
+    refresh_3dnt_tab()
+
+    # ---- TAB 4: TRIỂN KHAI HỒ SƠ CAD (ALL EXISTING TOOLS INTACT) ----
     doc_var = tk.StringVar(value="(Chưa có tab)")
 
     def on_select_doc(choice: str) -> None:
@@ -190,8 +415,8 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         append_log(res.message)
         refresh_state()
 
-    conn_frame = ctk.CTkFrame(root, fg_color="transparent")
-    conn_frame.pack(fill="x", padx=12, pady=4)
+    conn_frame = ctk.CTkFrame(tab_detail, fg_color="transparent")
+    conn_frame.pack(fill="x", padx=6, pady=4)
 
     connect_btn = ctk.CTkButton(
         conn_frame, text="Kết nối AutoCAD đang mở", command=on_connect, height=34
@@ -210,8 +435,8 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     )
     disconnect_btn.pack(side="right")
 
-    doc_frame = ctk.CTkFrame(root, fg_color="transparent")
-    doc_frame.pack(fill="x", padx=12, pady=(0, 4))
+    doc_frame = ctk.CTkFrame(tab_detail, fg_color="transparent")
+    doc_frame.pack(fill="x", padx=6, pady=(0, 4))
     ctk.CTkLabel(doc_frame, text="Tab CAD:", width=65, anchor="w").pack(side="left")
     doc_menu = ctk.CTkOptionMenu(
         doc_frame,
@@ -223,8 +448,8 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     doc_menu.pack(side="left", fill="x", expand=True)
 
     # --- Quick Actions & Screen Capture ---
-    quick_frame = ctk.CTkFrame(root)
-    quick_frame.pack(fill="x", padx=12, pady=6)
+    quick_frame = ctk.CTkFrame(tab_detail)
+    quick_frame.pack(fill="x", padx=6, pady=4)
 
     def on_capture_screen() -> None:
         import time
@@ -938,11 +1163,11 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     ).pack(side="left", padx=3, pady=6)
 
     # --- Prompt Box ---
-    ctk.CTkLabel(root, text="Yêu cầu kỹ thuật (Tiếng Việt / CAD):", anchor="w").pack(
-        fill="x", padx=12, pady=(6, 2)
+    ctk.CTkLabel(tab_detail, text="Yêu cầu kỹ thuật (Tiếng Việt / CAD):", anchor="w").pack(
+        fill="x", padx=6, pady=(6, 2)
     )
-    prompt_box = ctk.CTkTextbox(root, height=90)
-    prompt_box.pack(fill="x", padx=12, pady=4)
+    prompt_box = ctk.CTkTextbox(tab_detail, height=82)
+    prompt_box.pack(fill="x", padx=6, pady=4)
 
     def on_run_prompt() -> None:
         text = prompt_box.get("1.0", "end").strip()
@@ -987,9 +1212,9 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         threading.Thread(target=worker, daemon=True).start()
 
     run_btn = ctk.CTkButton(
-        root, text="Phân tích & Thực thi trên AutoCAD", command=on_run_prompt, height=38
+        tab_detail, text="Phân tích & Thực thi trên AutoCAD", command=on_run_prompt, height=36
     )
-    run_btn.pack(fill="x", padx=12, pady=6)
+    run_btn.pack(fill="x", padx=6, pady=4)
 
     # --- Execution Log ---
     log_header = ctk.CTkFrame(root, fg_color="transparent")
