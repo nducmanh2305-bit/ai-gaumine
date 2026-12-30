@@ -280,8 +280,39 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     )
     sketch_btn.pack(side="right", fill="x", expand=True)
 
-    rooms_box = ctk.CTkTextbox(tab_survey, height=96)
-    rooms_box.pack(fill="x", padx=6, pady=(4, 4))
+    rooms_box = ctk.CTkTextbox(tab_survey, height=84)
+    rooms_box.pack(fill="x", padx=6, pady=(4, 2))
+
+    editing_room_idx: dict[str, int | None] = {"i": None}
+    room_pick_var = tk.StringVar(value="(Chưa có phòng)")
+    room_pick_row = ctk.CTkFrame(tab_survey, fg_color="transparent")
+    room_pick_row.pack(fill="x", padx=6, pady=(0, 3))
+    room_pick_menu = ctk.CTkOptionMenu(
+        room_pick_row,
+        variable=room_pick_var,
+        values=["(Chưa có phòng)"],
+        height=26,
+        state="disabled",
+    )
+    room_pick_menu.pack(side="left", fill="x", expand=True, padx=(0, 4))
+
+    def _selected_room_index() -> int | None:
+        val = room_pick_var.get().strip()
+        if not val or val.startswith("("):
+            return None
+        try:
+            idx = int(val.split(".", 1)[0]) - 1
+        except ValueError:
+            return None
+        return idx if 0 <= idx < len(current_project.rooms) else None
+
+    def _reset_room_form() -> None:
+        editing_room_idx["i"] = None
+        add_room_btn.configure(text="+ Thêm phòng", fg_color="#1f6aa5")
+        rm_name_e.delete(0, "end")
+        rm_len_e.delete(0, "end")
+        rm_wid_e.delete(0, "end")
+        rm_note_e.delete(0, "end")
 
     def sync_project_fields() -> None:
         p_name = proj_name_entry.get().strip()
@@ -293,8 +324,11 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         rooms_box.delete("1.0", "end")
         if not current_project.rooms:
             rooms_box.insert("end", "(Chưa có phòng nào. Nhập thông số hoặc bấm 'Đọc phác thảo'.)\n")
+            room_pick_menu.configure(values=["(Chưa có phòng)"], state="disabled")
+            room_pick_var.set("(Chưa có phòng)")
         else:
             total = sum(r.area_m2 for r in current_project.rooms)
+            pick_labels: list[str] = []
             for idx, r in enumerate(current_project.rooms, start=1):
                 note_txt = f" | {r.note}" if r.note else ""
                 pos_txt = f"T{r.wall_mm:.0f}•{r.attach_dir}" if idx > 1 else f"T{r.wall_mm:.0f}"
@@ -302,10 +336,16 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                     "end",
                     f"{idx}. {r.name}: {r.length_mm:.0f}×{r.width_mm:.0f}×{r.height_mm:.0f} ({r.area_m2:.1f}m²) [{pos_txt}]{note_txt}\n",
                 )
+                pick_labels.append(f"{idx}. {r.name}")
             rooms_box.insert("end", f"→ Tổng: {total:.1f} m² | Ảnh hiện trạng: {len(current_project.site_photos)} file\n")
+            cur_val = room_pick_var.get()
+            room_pick_menu.configure(values=pick_labels, state="normal")
+            room_pick_var.set(cur_val if cur_val in pick_labels else pick_labels[-1])
 
     def on_add_room() -> None:
-        name = rm_name_e.get().strip() or f"Phòng {len(current_project.rooms) + 1}"
+        edit_i = editing_room_idx["i"]
+        fallback_num = (edit_i + 1) if edit_i is not None else (len(current_project.rooms) + 1)
+        name = rm_name_e.get().strip() or f"Phòng {fallback_num}"
         try:
             length = float(rm_len_e.get().strip())
             width = float(rm_wid_e.get().strip())
@@ -316,26 +356,67 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         if length <= 0 or width <= 0:
             messagebox.showwarning("Sai kích thước", "Chiều Dài và Rộng phải lớn hơn 0.")
             return
-        current_project.rooms.append(
-            RoomMeasurement(
-                name=name,
-                length_mm=length,
-                width_mm=width,
-                height_mm=height,
-                note=rm_note_e.get().strip(),
-                wall_mm=float(wall_var.get() or 110.0),
-                attach_dir=attach_map.get(attach_var.get(), "RIGHT"),
-            )
+        room_obj = RoomMeasurement(
+            name=name,
+            length_mm=length,
+            width_mm=width,
+            height_mm=height,
+            note=rm_note_e.get().strip(),
+            wall_mm=float(wall_var.get() or 110.0),
+            attach_dir=attach_map.get(attach_var.get(), "RIGHT"),
         )
-        rm_name_e.delete(0, "end")
-        rm_len_e.delete(0, "end")
-        rm_wid_e.delete(0, "end")
-        rm_note_e.delete(0, "end")
+        if edit_i is not None and 0 <= edit_i < len(current_project.rooms):
+            current_project.rooms[edit_i] = room_obj
+            append_log(f"Đã cập nhật phòng #{edit_i + 1}: {room_obj.name}.")
+        else:
+            current_project.rooms.append(room_obj)
+        _reset_room_form()
         refresh_rooms_box()
 
-    def on_clear_rooms() -> None:
-        current_project.rooms.clear()
+    def on_edit_room() -> None:
+        idx = _selected_room_index()
+        if idx is None:
+            messagebox.showinfo("Chưa chọn phòng", "Hãy chọn 1 phòng trong danh sách để sửa.")
+            return
+        r = current_project.rooms[idx]
+        rm_name_e.delete(0, "end")
+        rm_name_e.insert(0, r.name)
+        rm_len_e.delete(0, "end")
+        rm_len_e.insert(0, f"{r.length_mm:g}")
+        rm_wid_e.delete(0, "end")
+        rm_wid_e.insert(0, f"{r.width_mm:g}")
+        rm_h_e.delete(0, "end")
+        rm_h_e.insert(0, f"{r.height_mm:g}")
+        rm_note_e.delete(0, "end")
+        rm_note_e.insert(0, r.note)
+        wall_var.set("220" if r.wall_mm >= 180 else "110")
+        inv_attach = {v: k for k, v in attach_map.items()}
+        attach_var.set(inv_attach.get(r.attach_dir, "Phải"))
+        editing_room_idx["i"] = idx
+        add_room_btn.configure(text="Lưu sửa", fg_color="#d97706")
+
+    def on_delete_one_room() -> None:
+        idx = _selected_room_index()
+        if idx is None:
+            messagebox.showinfo("Chưa chọn phòng", "Hãy chọn 1 phòng trong danh sách để xóa.")
+            return
+        removed = current_project.rooms.pop(idx)
+        _reset_room_form()
         refresh_rooms_box()
+        append_log(f"Đã xóa phòng #{idx + 1}: {removed.name}.")
+
+    def on_clear_rooms() -> None:
+        if not current_project.rooms:
+            return
+        if not messagebox.askyesno("Xóa hết phòng?", f"Xóa toàn bộ {len(current_project.rooms)} phòng khỏi danh sách?"):
+            return
+        current_project.rooms.clear()
+        _reset_room_form()
+        refresh_rooms_box()
+
+    ctk.CTkButton(room_pick_row, text="Sửa", command=on_edit_room, width=54, height=26, fg_color="#d97706", hover_color="#b45309").pack(side="left", padx=2)
+    ctk.CTkButton(room_pick_row, text="Xóa 1", command=on_delete_one_room, width=58, height=26, fg_color="#8b2635", hover_color="#a83244").pack(side="left", padx=2)
+    ctk.CTkButton(room_pick_row, text="Xóa hết", command=on_clear_rooms, width=66, height=26, fg_color="#3b4252").pack(side="right", padx=(2, 0))
 
     def on_import_site_photos() -> None:
         from tkinter import filedialog
@@ -404,6 +485,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         client_entry.insert(0, loaded.client_name)
         concept_note_box.delete("1.0", "end")
         concept_note_box.insert("1.0", loaded.concept_notes)
+        _reset_room_form()
         refresh_rooms_box()
         refresh_concept_history()
         refresh_3dnt_tab()
@@ -419,11 +501,11 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
 
     rm_btn_row = ctk.CTkFrame(tab_survey, fg_color="transparent")
     rm_btn_row.pack(fill="x", padx=6, pady=(2, 4))
-    ctk.CTkButton(rm_btn_row, text="+ Thêm phòng", command=on_add_room, width=102, height=28).pack(side="left", padx=(0, 4))
-    ctk.CTkButton(rm_btn_row, text="Xóa phòng", command=on_clear_rooms, width=82, height=28, fg_color="#3b4252").pack(side="left", padx=2)
-    ctk.CTkButton(rm_btn_row, text="Ảnh / Video", command=on_import_site_photos, width=96, height=28, fg_color="#0f766e").pack(side="left", padx=4)
-    ctk.CTkButton(rm_btn_row, text="Mở", command=on_open_project, width=48, height=28, fg_color="#3b4252").pack(side="right", padx=(2, 0))
-    ctk.CTkButton(rm_btn_row, text="Lưu", command=on_save_project, width=52, height=28, fg_color="#2d6a4f").pack(side="right", padx=2)
+    add_room_btn = ctk.CTkButton(rm_btn_row, text="+ Thêm phòng", command=on_add_room, width=108, height=28)
+    add_room_btn.pack(side="left", padx=(0, 4))
+    ctk.CTkButton(rm_btn_row, text="Ảnh / Video", command=on_import_site_photos, width=100, height=28, fg_color="#0f766e").pack(side="left", padx=4)
+    ctk.CTkButton(rm_btn_row, text="Mở", command=on_open_project, width=52, height=28, fg_color="#3b4252").pack(side="right", padx=(2, 0))
+    ctk.CTkButton(rm_btn_row, text="Lưu", command=on_save_project, width=56, height=28, fg_color="#2d6a4f").pack(side="right", padx=2)
 
     s1_act = ctk.CTkFrame(tab_survey, fg_color="transparent")
     s1_act.pack(fill="x", padx=6, pady=(2, 4))
