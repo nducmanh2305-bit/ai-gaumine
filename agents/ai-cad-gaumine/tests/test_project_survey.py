@@ -443,6 +443,27 @@ class TestProjectSurvey(unittest.TestCase):
         )
         self.assertEqual((parsed_m[1].x_mm, parsed_m[1].y_mm), (0.0, 4110.0))
 
+    def test_qcvn_coverage_and_total_floor_area(self) -> None:
+        from app.project import PlotInfo, qcvn_max_coverage_pct
+
+        self.assertEqual(qcvn_max_coverage_pct(80.0), 100.0)
+        self.assertEqual(qcvn_max_coverage_pct(90.0), 100.0)
+        self.assertEqual(qcvn_max_coverage_pct(100.0), 90.0)
+        self.assertEqual(qcvn_max_coverage_pct(150.0), 80.0)  # linear interp between 100 (90%) and 200 (70%)
+        self.assertEqual(qcvn_max_coverage_pct(200.0), 70.0)
+        self.assertEqual(qcvn_max_coverage_pct(300.0), 60.0)
+        self.assertEqual(qcvn_max_coverage_pct(500.0), 50.0)
+        self.assertEqual(qcvn_max_coverage_pct(1200.0), 40.0)
+
+        p_ok = PlotInfo(length_mm=20000.0, width_mm=5000.0, target_build_m2=60.0, floors=2)
+        self.assertEqual(p_ok.max_coverage_pct, 90.0)
+        self.assertEqual(p_ok.max_build_m2, 90.0)
+        self.assertTrue(p_ok.is_coverage_valid)
+        self.assertEqual(p_ok.total_floor_m2, 120.0)
+
+        p_over = PlotInfo(length_mm=20000.0, width_mm=5000.0, target_build_m2=95.0, floors=1)
+        self.assertFalse(p_over.is_coverage_valid)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -87,6 +87,29 @@ class RoomMeasurement:
         )
 
 
+def qcvn_max_coverage_pct(area_m2: float) -> float:
+    """Max pure building coverage (%) for individual houses per QCVN 01:2021/BXD (Table 2.8)."""
+    if area_m2 <= 0:
+        return 0.0
+    points: tuple[tuple[float, float], ...] = (
+        (90.0, 100.0),
+        (100.0, 90.0),
+        (200.0, 70.0),
+        (300.0, 60.0),
+        (500.0, 50.0),
+        (1000.0, 40.0),
+    )
+    if area_m2 <= points[0][0]:
+        return points[0][1]
+    if area_m2 >= points[-1][0]:
+        return points[-1][1]
+    for (a0, p0), (a1, p1) in zip(points, points[1:]):
+        if a0 <= area_m2 <= a1:
+            t = (area_m2 - a0) / (a1 - a0)
+            return round(p0 + (p1 - p0) * t, 1)
+    return 40.0
+
+
 @dataclass
 class PlotInfo:
     """Rectangular land plot / Sổ đỏ metadata for new-build residential projects."""
@@ -111,10 +134,32 @@ class PlotInfo:
         return round((self.length_mm * self.width_mm) / 1_000_000.0, 2)
 
     @property
+    def max_coverage_pct(self) -> float:
+        return qcvn_max_coverage_pct(self.area_m2)
+
+    @property
+    def max_build_m2(self) -> float:
+        if not self.is_set:
+            return 0.0
+        return round(self.area_m2 * self.max_coverage_pct / 100.0, 2)
+
+    @property
     def coverage_pct(self) -> float:
         if self.area_m2 <= 0 or self.target_build_m2 <= 0:
             return 0.0
         return round((self.target_build_m2 / self.area_m2) * 100.0, 1)
+
+    @property
+    def is_coverage_valid(self) -> bool:
+        if self.area_m2 <= 0 or self.target_build_m2 <= 0:
+            return True
+        return self.coverage_pct <= self.max_coverage_pct + 0.05
+
+    @property
+    def total_floor_m2(self) -> float:
+        if self.target_build_m2 <= 0:
+            return 0.0
+        return round(self.target_build_m2 * max(1, self.floors), 2)
 
     @property
     def yard_m2(self) -> float:

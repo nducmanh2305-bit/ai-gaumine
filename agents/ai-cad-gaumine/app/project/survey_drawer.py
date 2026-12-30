@@ -206,10 +206,16 @@ def draw_plot_boundary(
     )
     parts = [f"RANH DAT: {length / 1000.0:.2f}m x {width / 1000.0:.2f}m = {plot.area_m2:.1f} m2"]
     if plot.target_build_m2 > 0:
-        parts.append(f"XD: {plot.target_build_m2:.1f} m2 ({plot.coverage_pct:.1f}%)")
+        qcvn_mark = "OK" if plot.is_coverage_valid else f"VUOT QCVN {plot.max_coverage_pct:.0f}%"
+        parts.append(f"XD: {plot.target_build_m2:.1f} m2 ({plot.coverage_pct:.1f}% - {qcvn_mark})")
         parts.append(f"San: {plot.yard_m2:.1f} m2")
+    else:
+        parts.append(f"Max QCVN: {plot.max_build_m2:.1f} m2 ({plot.max_coverage_pct:.0f}%)")
     if plot.floors > 1:
-        parts.append(f"{plot.floors} tang")
+        floor_txt = f"{plot.floors} tang"
+        if plot.total_floor_m2 > 0:
+            floor_txt += f" (Tong san: {plot.total_floor_m2:.1f} m2)"
+        parts.append(floor_txt)
     cad.add_text(
         " | ".join(parts),
         position=(ox, oy + width + 220.0),

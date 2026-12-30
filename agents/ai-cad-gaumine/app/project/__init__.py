@@ -1,7 +1,7 @@
 """Project lifecycle package for the 4-stage studio workflow."""
 
 from .iso_qa import check_drawing_against_iso, parse_iso_layers
-from .models import ATTACH_DIRS, PlotInfo, ProjectData, RoomMeasurement, slugify_name
+from .models import ATTACH_DIRS, PlotInfo, ProjectData, RoomMeasurement, qcvn_max_coverage_pct, slugify_name
 from .sketch_markup import MarkupStroke, render_markup_png, save_markup_to_project
 from .sketch_parser import (
     build_land_title_prompt,
@@ -57,6 +57,7 @@ __all__ = [
     "parse_sketch_rooms",
     "parse_symbol_sizes",
     "project_dir",
+    "qcvn_max_coverage_pct",
     "render_markup_png",
     "resolve_projects_dir",
     "save_markup_to_project",

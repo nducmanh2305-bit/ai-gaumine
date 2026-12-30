@@ -121,6 +121,31 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
     plot_floors_e.insert(0, "1")
     plot_floors_e.pack(side="left", padx=2)
 
+    def on_auto_calc_xd() -> None:
+        sync_project_fields()
+        p = ctx.current_project.plot
+        if not p.is_set:
+            messagebox.showinfo("Chưa có số đo đất", "Hãy nhập Dài × Rộng đất (mm) hoặc bấm 'Đọc Sổ đỏ' trước.")
+            return
+        p.target_build_m2 = p.max_build_m2
+        plot_xd_e.delete(0, "end")
+        plot_xd_e.insert(0, f"{p.target_build_m2:g}")
+        refresh_rooms_box()
+        ctx.append_log(
+            f"Đã tự tính XD tối đa theo QCVN 01:2021/BXD: {p.target_build_m2:.1f} m² "
+            f"({p.max_coverage_pct:.1f}% trên đất {p.area_m2:.1f} m²)."
+        )
+
+    ctx.ctk.CTkButton(
+        plot_row,
+        text="QCVN",
+        command=on_auto_calc_xd,
+        height=26,
+        width=48,
+        fg_color="#334155",
+        hover_color="#475569",
+    ).pack(side="left", padx=(3, 2))
+
     def _populate_plot_entries(p: PlotInfo) -> None:
         plot_len_e.delete(0, "end")
         if p.length_mm > 0:
@@ -175,13 +200,18 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
                     return
                 if ctx.current_project.plot.target_build_m2 > 0 and parsed.target_build_m2 <= 0:
                     parsed.target_build_m2 = ctx.current_project.plot.target_build_m2
+                elif parsed.target_build_m2 <= 0 and parsed.is_set:
+                    parsed.target_build_m2 = parsed.max_build_m2
                 ctx.current_project.plot = parsed
                 _populate_plot_entries(parsed)
                 refresh_rooms_box()
                 info_msg = (
                     f"Đã đọc Sổ đỏ: {parsed.length_mm / 1000.0:.2f}m × {parsed.width_mm / 1000.0:.2f}m "
-                    f"= {parsed.area_m2:.1f} m²."
+                    f"= {parsed.area_m2:.1f} m²"
                 )
+                if parsed.target_build_m2 > 0:
+                    info_msg += f" | Gợi ý XD tối đa (QCVN): {parsed.target_build_m2:.1f} m² ({parsed.coverage_pct:.1f}%)"
+                info_msg += "."
                 if parsed.note:
                     info_msg += f" ({parsed.note})"
                 ctx.append_log(info_msg)
@@ -372,10 +402,15 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
             if p.is_set:
                 p_line = f"[KHU ĐẤT] {p.length_mm / 1000.0:.2f}×{p.width_mm / 1000.0:.2f}m = {p.area_m2:.1f} m²"
                 if p.target_build_m2 > 0:
-                    p_line += f" | XD: {p.target_build_m2:.1f}m² ({p.coverage_pct:.1f}%) | Sân: {p.yard_m2:.1f}m²"
-                if p.floors > 1:
-                    p_line += f" | {p.floors} tầng"
+                    chk = "✓" if p.is_coverage_valid else f"⚠ VƯỢT QCVN {p.max_coverage_pct:.0f}%"
+                    p_line += f" | XD: {p.target_build_m2:.1f}m² ({p.coverage_pct:.1f}% {chk}) | Sân: {p.yard_m2:.1f}m²"
+                else:
+                    p_line += f" | Tối đa QCVN: {p.max_build_m2:.1f}m² ({p.max_coverage_pct:.0f}%)"
                 rooms_box.insert("end", p_line + "\n")
+                if p.floors > 1 and p.total_floor_m2 > 0:
+                    rooms_box.insert("end", f"Tổng sàn ≈ {p.total_floor_m2:.1f} m² ({p.floors} tầng)\n")
+                elif p.floors > 1:
+                    rooms_box.insert("end", f"Quy mô: {p.floors} tầng\n")
                 if p.note:
                     rooms_box.insert("end", f"Ghi chú đất: {p.note}\n")
             else:
