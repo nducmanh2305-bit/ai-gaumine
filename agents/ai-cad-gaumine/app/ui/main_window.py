@@ -893,7 +893,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
             plan = executor.plan(prompt, screenshot_b64=shot, drawing_state=cur_state)
 
             def done() -> None:
-                c_ai_btn.configure(state="normal", text="AI Lập 2 PA (PA1/PA2)")
+                c_ai_btn.configure(state="normal", text="AI Lập 2 PA")
                 pkg = parse_concept_reply(
                     plan.reasoning,
                     project_name=current_project.project_name,
@@ -940,14 +940,135 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
             append_log(f"ĐÃ CHỐT BASE {pkg.selected_base} (Concept {pkg.version}) — chuyển dữ liệu sang 3. 3DNT!")
         workflow_tabs.set("3. 3DNT")
 
+    def on_edit_concept_options() -> None:
+        pkg = history_map.get(history_var.get()) or latest_concept_pkg.get("pkg")
+        if pkg is None:
+            messagebox.showinfo("Chưa có Concept", "Hãy bấm 'AI Lập 2 PA (PA1/PA2)' để tạo bản V1 trước khi sửa.")
+            return
+        editor = ctk.CTkToplevel(root)
+        editor.title(f"Sửa Concept {pkg.version} — {pkg.project_name}")
+        editor.geometry("680x620")
+        editor.attributes("-topmost", True)
+        editor.grab_set()
+
+        scroll = ctk.CTkScrollableFrame(editor)
+        scroll.pack(fill="both", expand=True, padx=10, pady=(10, 6))
+
+        top_r = ctk.CTkFrame(scroll, fg_color="transparent")
+        top_r.pack(fill="x", pady=(0, 6))
+        ctk.CTkLabel(top_r, text="Phương án Base:", width=110, anchor="w").pack(side="left")
+        ed_base_var = tk.StringVar(value=pkg.selected_base)
+        ctk.CTkOptionMenu(top_r, variable=ed_base_var, values=["PA1", "PA2"], width=86, height=28).pack(side="left", padx=4)
+
+        opt_widgets: list[dict[str, Any]] = []
+        for opt in pkg.options:
+            card = ctk.CTkFrame(scroll, corner_radius=8)
+            card.pack(fill="x", pady=5)
+            ctk.CTkLabel(
+                card, text=f"{opt.code} — {opt.role}", font=ctk.CTkFont(weight="bold"), anchor="w"
+            ).pack(fill="x", padx=8, pady=(6, 2))
+            title_e = ctk.CTkEntry(card, placeholder_text="Tiêu đề phương án")
+            title_e.pack(fill="x", padx=8, pady=2)
+            title_e.insert(0, opt.title)
+
+            ctk.CTkLabel(card, text="Mặt bằng công năng:", anchor="w").pack(fill="x", padx=8, pady=(4, 0))
+            layout_tb = ctk.CTkTextbox(card, height=54)
+            layout_tb.pack(fill="x", padx=8, pady=2)
+            layout_tb.insert("1.0", opt.functional_layout)
+
+            ctk.CTkLabel(card, text="Moodboard vật liệu:", anchor="w").pack(fill="x", padx=8, pady=(4, 0))
+            mat_tb = ctk.CTkTextbox(card, height=54)
+            mat_tb.pack(fill="x", padx=8, pady=2)
+            mat_tb.insert("1.0", opt.moodboard_materials)
+
+            pn_row = ctk.CTkFrame(card, fg_color="transparent")
+            pn_row.pack(fill="x", padx=8, pady=(4, 6))
+            pn_left = ctk.CTkFrame(pn_row, fg_color="transparent")
+            pn_left.pack(side="left", fill="both", expand=True, padx=(0, 4))
+            ctk.CTkLabel(pn_left, text="Ưu điểm (mỗi dòng 1 ý):", anchor="w").pack(fill="x")
+            pros_tb = ctk.CTkTextbox(pn_left, height=56)
+            pros_tb.pack(fill="x")
+            pros_tb.insert("1.0", "\n".join(opt.pros))
+
+            pn_right = ctk.CTkFrame(pn_row, fg_color="transparent")
+            pn_right.pack(side="left", fill="both", expand=True, padx=(4, 0))
+            ctk.CTkLabel(pn_right, text="Nhược điểm (mỗi dòng 1 ý):", anchor="w").pack(fill="x")
+            cons_tb = ctk.CTkTextbox(pn_right, height=56)
+            cons_tb.pack(fill="x")
+            cons_tb.insert("1.0", "\n".join(opt.cons))
+
+            opt_widgets.append({
+                "code": opt.code,
+                "role": opt.role,
+                "title": title_e,
+                "layout": layout_tb,
+                "mat": mat_tb,
+                "pros": pros_tb,
+                "cons": cons_tb,
+            })
+
+        ctk.CTkLabel(scroll, text="Góp ý khách sửa:", anchor="w").pack(fill="x", padx=2, pady=(6, 0))
+        fb_e = ctk.CTkEntry(scroll, placeholder_text="Góp ý của khách hàng...")
+        fb_e.pack(fill="x", padx=2, pady=2)
+        fb_e.insert(0, pkg.client_feedback)
+
+        ctk.CTkLabel(scroll, text="Kịch bản thuyết phục khách:", anchor="w").pack(fill="x", padx=2, pady=(6, 0))
+        persuade_tb = ctk.CTkTextbox(scroll, height=62)
+        persuade_tb.pack(fill="x", padx=2, pady=(2, 6))
+        persuade_tb.insert("1.0", pkg.persuasion_script)
+
+        def save_edited(as_new_version: bool) -> None:
+            concepts_dir = config.resolve_export_dir() / "CONCEPTS"
+            target = ConceptPackage.from_dict(pkg.to_dict())
+            if as_new_version:
+                existing = [
+                    p.version for p in list_concept_packages(concepts_dir)
+                    if p.project_name.strip().lower() == current_project.project_name.strip().lower()
+                ]
+                target.version = next_version_label(existing)
+                target.status = "DRAFT"
+            target.selected_base = ed_base_var.get()
+            target.client_feedback = fb_e.get().strip()
+            target.persuasion_script = persuade_tb.get("1.0", "end").strip()
+            for opt_obj, w in zip(target.options, opt_widgets):
+                opt_obj.title = w["title"].get().strip() or opt_obj.title
+                opt_obj.functional_layout = w["layout"].get("1.0", "end").strip()
+                opt_obj.moodboard_materials = w["mat"].get("1.0", "end").strip()
+                opt_obj.pros = [ln.strip() for ln in w["pros"].get("1.0", "end").splitlines() if ln.strip()]
+                opt_obj.cons = [ln.strip() for ln in w["cons"].get("1.0", "end").splitlines() if ln.strip()]
+
+            if concept_swatches and not target.swatch_files:
+                target.swatch_files = copy_concept_swatches(concept_swatches, concepts_dir)
+            sw = [Path(x) for x in target.swatch_files if Path(x).is_file()] or concept_swatches or None
+            json_p, _ = save_concept_package(target, concepts_dir)
+            png_p = concepts_dir / f"{json_p.stem}.png"
+            render_concept_board(target, png_p, swatch_paths=sw)
+            latest_concept_pkg["pkg"] = target
+            base_var.set(target.selected_base)
+            client_fb_entry.delete(0, "end")
+            if target.client_feedback:
+                client_fb_entry.insert(0, target.client_feedback)
+            refresh_concept_history()
+            mode_txt = "lưu bản mới" if as_new_version else "cập nhật"
+            append_log(f"Đã {mode_txt} Concept {target.version} (Base {target.selected_base}).")
+            editor.destroy()
+            show_concept_board_popup(target, png_p)
+
+        brow = ctk.CTkFrame(editor, fg_color="transparent")
+        brow.pack(fill="x", padx=10, pady=(0, 10))
+        ctk.CTkButton(brow, text=f"Lưu đè {pkg.version}", command=lambda: save_edited(False), width=118, fg_color="#2b6cb0").pack(side="left", padx=(0, 6))
+        ctk.CTkButton(brow, text="Lưu bản mới", command=lambda: save_edited(True), width=112, fg_color="#2d6a4f").pack(side="left", padx=2)
+        ctk.CTkButton(brow, text="Hủy", command=editor.destroy, width=72, fg_color="#3b4252").pack(side="right")
+
     c_act = ctk.CTkFrame(tab_concept, fg_color="transparent")
     c_act.pack(fill="x", padx=6, pady=(4, 4))
     c_ai_btn = ctk.CTkButton(
-        c_act, text="AI Lập 2 PA (PA1/PA2)", command=on_ai_generate_2_options, height=32, fg_color="#2b6cb0"
+        c_act, text="AI Lập 2 PA", command=on_ai_generate_2_options, height=32, fg_color="#2b6cb0"
     )
-    c_ai_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
-    ctk.CTkButton(c_act, text="Lưu", command=on_save_project, width=52, height=32, fg_color="#3b4252").pack(side="left", padx=2)
-    ctk.CTkButton(c_act, text="Chốt Base → 3DNT", command=on_approve_base_to_3dnt, width=142, height=32, fg_color="#2d6a4f").pack(side="right", padx=(4, 0))
+    c_ai_btn.pack(side="left", fill="x", expand=True, padx=(0, 3))
+    ctk.CTkButton(c_act, text="Sửa PA", command=on_edit_concept_options, width=64, height=32, fg_color="#4c566a").pack(side="left", padx=2)
+    ctk.CTkButton(c_act, text="Lưu", command=on_save_project, width=48, height=32, fg_color="#3b4252").pack(side="left", padx=2)
+    ctk.CTkButton(c_act, text="Chốt Base → 3DNT", command=on_approve_base_to_3dnt, width=136, height=32, fg_color="#2d6a4f").pack(side="right", padx=(3, 0))
     refresh_concept_history()
 
     # ---- TAB 3: VẼ 3DNT (KHO RIÊNG THEO TỪNG DỰ ÁN: PDF 3DNT / SKETCHUP / ẢNH) ----
