@@ -2,6 +2,7 @@
 
 from .iso_qa import check_drawing_against_iso, parse_iso_layers
 from .models import ATTACH_DIRS, PlotInfo, ProjectData, RoomMeasurement, slugify_name
+from .sketch_markup import MarkupStroke, render_markup_png, save_markup_to_project
 from .sketch_parser import (
     build_land_title_prompt,
     build_sketch_prompt,
@@ -31,6 +32,7 @@ from .video_frames import VIDEO_EXTENSIONS, import_site_video
 
 __all__ = [
     "ATTACH_DIRS",
+    "MarkupStroke",
     "PlotInfo",
     "ProjectData",
     "RoomMeasurement",
@@ -55,7 +57,9 @@ __all__ = [
     "parse_sketch_rooms",
     "parse_symbol_sizes",
     "project_dir",
+    "render_markup_png",
     "resolve_projects_dir",
+    "save_markup_to_project",
     "save_project",
     "slugify_name",
 ]

@@ -11,6 +11,7 @@ from tkinter import messagebox
 from typing import Any
 
 from app.project import (
+    MarkupStroke,
     PlotInfo,
     ProjectData,
     RoomMeasurement,
@@ -27,6 +28,8 @@ from app.project import (
     parse_land_title,
     parse_sketch_rooms,
     project_dir,
+    render_markup_png,
+    save_markup_to_project,
     save_project,
     slugify_name,
 )
@@ -697,10 +700,166 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
     ctx.ctk.CTkButton(rm_btn_row, text="Mở", command=on_open_project, width=42, height=28, fg_color="#3b4252").pack(side="right", padx=(2, 0))
     ctx.ctk.CTkButton(rm_btn_row, text="Lưu", command=on_save_project, width=46, height=28, fg_color="#2d6a4f").pack(side="right", padx=2)
 
+    def on_open_markup_pad() -> None:
+        import tempfile
+        from tkinter import simpledialog
+
+        from PIL import Image, ImageTk
+
+        sync_project_fields()
+        canvas_w, canvas_h = 900, 570
+        strokes: list[MarkupStroke] = []
+        active_tool = tk.StringVar(value="Bút")
+        active_color = tk.StringVar(value="#ef4444")
+        tool_map = {"Bút": "pen", "Đường": "line", "Mũi tên": "arrow", "Chữ": "text"}
+        color_map = {"Đỏ": "#ef4444", "Xanh": "#38bdf8", "Vàng": "#facc15", "Trắng": "#f8fafc"}
+
+        win = ctx.ctk.CTkToplevel(ctx.root)
+        win.title("Vẽ tay / Ghi chú trực tiếp lên hiện trạng")
+        win.geometry(f"{canvas_w + 28}x{canvas_h + 76}")
+        win.attributes("-topmost", True)
+
+        bar = ctx.ctk.CTkFrame(win, fg_color="transparent")
+        bar.pack(fill="x", padx=12, pady=(8, 4))
+        ctx.ctk.CTkSegmentedButton(
+            bar, values=list(tool_map.keys()), variable=active_tool, height=28
+        ).pack(side="left", padx=(0, 8))
+
+        def _pick_color(label: str) -> None:
+            active_color.set(color_map.get(label, "#ef4444"))
+
+        color_var = tk.StringVar(value="Đỏ")
+        ctx.ctk.CTkOptionMenu(
+            bar, variable=color_var, values=list(color_map.keys()), command=_pick_color, width=74, height=28
+        ).pack(side="left", padx=(0, 8))
+
+        canvas = tk.Canvas(
+            win,
+            width=canvas_w,
+            height=canvas_h,
+            bg="#0f172a",
+            highlightthickness=1,
+            highlightbackground="#334155",
+            cursor="crosshair",
+        )
+        canvas.pack(padx=12, pady=4)
+
+        # Render current floorplan/plot as crisp background image
+        plot_arg = ctx.current_project.plot if ctx.current_project.project_mode == "NEW" else None
+        with tempfile.TemporaryDirectory() as tmp:
+            bg_path = Path(tmp) / "bg.png"
+            render_markup_png(
+                rooms=ctx.current_project.rooms,
+                plot=plot_arg,
+                strokes=[],
+                output_path=bg_path,
+                size=(canvas_w, canvas_h),
+                project_name=ctx.current_project.project_name,
+            )
+            bg_img = Image.open(bg_path).copy()
+        bg_photo = ImageTk.PhotoImage(bg_img)
+        canvas._bg_photo = bg_photo  # type: ignore[attr-defined]
+        canvas.create_image(0, 0, anchor="nw", image=bg_photo, tags=("bg",))
+
+        drag_state: dict[str, Any] = {"stroke": None, "item_ids": []}
+
+        def _redraw_all() -> None:
+            canvas.delete("markup")
+            for st in strokes:
+                pts = [(x * canvas_w, y * canvas_h) for x, y in st.points]
+                if not pts:
+                    continue
+                if st.kind == "text" and st.text:
+                    canvas.create_text(
+                        pts[0][0], pts[0][1], text=st.text, fill=st.color,
+                        anchor="nw", font=("Arial", 13, "bold"), tags=("markup",),
+                    )
+                elif st.kind == "pen" and len(pts) >= 2:
+                    flat = [c for p in pts for c in p]
+                    canvas.create_line(*flat, fill=st.color, width=st.width, capstyle="round", smooth=True, tags=("markup",))
+                elif st.kind == "line" and len(pts) >= 2:
+                    canvas.create_line(pts[0][0], pts[0][1], pts[-1][0], pts[-1][1], fill=st.color, width=st.width, tags=("markup",))
+                elif st.kind == "arrow" and len(pts) >= 2:
+                    canvas.create_line(pts[0][0], pts[0][1], pts[-1][0], pts[-1][1], fill=st.color, width=st.width, arrow="last", tags=("markup",))
+
+        def _on_press(ev: Any) -> None:
+            kind = tool_map.get(active_tool.get(), "pen")
+            nx, ny = ev.x / canvas_w, ev.y / canvas_h
+            if kind == "text":
+                txt = simpledialog.askstring("Ghi chú trên bản vẽ", "Nhập nội dung ghi chú:", parent=win)
+                if txt and txt.strip():
+                    strokes.append(MarkupStroke(kind="text", color=active_color.get(), width=3, points=[(nx, ny)], text=txt.strip()))
+                    _redraw_all()
+                return
+            st = MarkupStroke(kind=kind, color=active_color.get(), width=3, points=[(nx, ny)])
+            drag_state["stroke"] = st
+            drag_state["preview_id"] = None
+
+        def _on_drag(ev: Any) -> None:
+            st = drag_state.get("stroke")
+            if st is None:
+                return
+            nx, ny = ev.x / canvas_w, ev.y / canvas_h
+            if st.kind == "pen":
+                prev = st.points[-1]
+                st.points.append((nx, ny))
+                canvas.create_line(
+                    prev[0] * canvas_w, prev[1] * canvas_h, ev.x, ev.y,
+                    fill=st.color, width=st.width, capstyle="round", tags=("markup",),
+                )
+            else:
+                if drag_state.get("preview_id") is not None:
+                    canvas.delete(drag_state["preview_id"])
+                p0 = st.points[0]
+                arrow_opt = "last" if st.kind == "arrow" else "none"
+                drag_state["preview_id"] = canvas.create_line(
+                    p0[0] * canvas_w, p0[1] * canvas_h, ev.x, ev.y,
+                    fill=st.color, width=st.width, arrow=arrow_opt, tags=("markup",),
+                )
+
+        def _on_release(ev: Any) -> None:
+            st = drag_state.get("stroke")
+            if st is None:
+                return
+            nx, ny = ev.x / canvas_w, ev.y / canvas_h
+            if st.kind != "pen":
+                st.points.append((nx, ny))
+            if len(st.points) >= 2:
+                strokes.append(st)
+            drag_state["stroke"] = None
+            drag_state["preview_id"] = None
+            _redraw_all()
+
+        canvas.bind("<ButtonPress-1>", _on_press)
+        canvas.bind("<B1-Motion>", _on_drag)
+        canvas.bind("<ButtonRelease-1>", _on_release)
+
+        def _undo() -> None:
+            if strokes:
+                strokes.pop()
+                _redraw_all()
+
+        def _clear() -> None:
+            if strokes and messagebox.askyesno("Xóa nét vẽ", "Xóa toàn bộ nét vẽ tay hiện tại?", parent=win):
+                strokes.clear()
+                _redraw_all()
+
+        def _save_markup() -> None:
+            out_path = save_markup_to_project(ctx.current_project, strokes, ctx.projects_dir)
+            refresh_rooms_box()
+            msg = f"Đã lưu ảnh vẽ tay hiện trạng: {out_path.name}"
+            ctx.append_log(msg)
+            messagebox.showinfo("Đã lưu ghi chú vẽ tay", f"{msg}\n\nThư mục: {out_path.parent}", parent=win)
+
+        ctx.ctk.CTkButton(bar, text="Lưu ảnh", command=_save_markup, width=82, height=28, fg_color="#2d6a4f").pack(side="right", padx=(4, 0))
+        ctx.ctk.CTkButton(bar, text="Xóa nét", command=_clear, width=68, height=28, fg_color="#8b2635").pack(side="right", padx=2)
+        ctx.ctk.CTkButton(bar, text="Hoàn tác", command=_undo, width=72, height=28, fg_color="#3b4252").pack(side="right", padx=2)
+
     s1_act = ctx.ctk.CTkFrame(parent, fg_color="transparent")
     s1_act.pack(fill="x", padx=6, pady=(2, 4))
-    ctx.ctk.CTkButton(s1_act, text="Dựng mặt bằng hiện trạng CAD", command=on_draw_survey_cad, height=32).pack(side="left", fill="x", expand=True, padx=(0, 4))
-    ctx.ctk.CTkButton(s1_act, text="Sang Concept →", command=lambda: ctx.workflow_tabs.set("2. Concept"), width=124, height=32, fg_color="#1d4e89").pack(side="right")
+    ctx.ctk.CTkButton(s1_act, text="Dựng mặt bằng CAD", command=on_draw_survey_cad, height=32).pack(side="left", fill="x", expand=True, padx=(0, 4))
+    ctx.ctk.CTkButton(s1_act, text="Vẽ tay", command=on_open_markup_pad, width=72, height=32, fg_color="#b45309", hover_color="#92400e").pack(side="left", padx=(0, 4))
+    ctx.ctk.CTkButton(s1_act, text="Sang Concept →", command=lambda: ctx.workflow_tabs.set("2. Concept"), width=118, height=32, fg_color="#1d4e89").pack(side="right")
     _ui_refs["refresh_rooms_box_ref"] = refresh_rooms_box
     refresh_rooms_box()
 

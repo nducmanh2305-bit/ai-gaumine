@@ -386,6 +386,31 @@ class TestProjectSurvey(unittest.TestCase):
                     load_document_for_vision(pdf)
                 self.assertIn("pymupdf", str(ctx.exception))
 
+    def test_render_and_save_markup_png(self) -> None:
+        from app.project import MarkupStroke, PlotInfo, save_markup_to_project
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = ProjectData(
+                project_name="Nhà dân vẽ tay",
+                project_mode="NEW",
+                plot=PlotInfo(length_mm=20000.0, width_mm=5000.0, target_build_m2=60.0),
+                rooms=[
+                    RoomMeasurement("Khách", 4800.0, 4500.0, 3200.0),
+                    RoomMeasurement("Bếp", 4800.0, 3000.0, 3200.0, attach_dir="RIGHT"),
+                ],
+            )
+            strokes = [
+                MarkupStroke(kind="pen", color="#ef4444", width=3, points=[(0.2, 0.3), (0.3, 0.35), (0.4, 0.32)]),
+                MarkupStroke(kind="line", color="#38bdf8", width=2, points=[(0.1, 0.5), (0.6, 0.5)]),
+                MarkupStroke(kind="arrow", color="#facc15", width=3, points=[(0.5, 0.7), (0.65, 0.55)]),
+                MarkupStroke(kind="text", color="#f8fafc", width=3, points=[(0.66, 0.5)], text="HKT"),
+            ]
+            out = save_markup_to_project(proj, strokes, Path(tmp))
+            self.assertTrue(out.is_file())
+            self.assertTrue(out.name.startswith("ve_tay_"))
+            self.assertGreater(out.stat().st_size, 500)
+            self.assertIn(out.name, proj.site_photos)
+
 
 if __name__ == "__main__":
     unittest.main()
