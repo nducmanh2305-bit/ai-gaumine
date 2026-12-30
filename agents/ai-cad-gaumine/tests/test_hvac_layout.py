@@ -114,6 +114,23 @@ class TestHvacLayout(unittest.TestCase):
         self.assertIn("BANG THONG KE DIEU HOA (AI CAD GAUMINE)", texts)
         self.assertIn("TONG", texts)
 
+    def test_fillet_polyline_and_longest_segment_midpoint(self) -> None:
+        from app.hvac_designer.layout_engine import fillet_polyline, longest_segment_midpoint
+
+        l_shape = [(0.0, 0.0), (2000.0, 0.0), (2000.0, 600.0)]
+        rounded = fillet_polyline(l_shape, radius=150.0, arc_segments=5)
+        self.assertEqual(rounded[0], (0.0, 0.0))
+        self.assertEqual(rounded[-1], (2000.0, 600.0))
+        self.assertGreater(len(rounded), len(l_shape))
+        self.assertNotIn((2000.0, 0.0), rounded)
+
+        # Short segments clamp safely without self-intersection
+        short = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0)]
+        self.assertGreater(len(fillet_polyline(short, radius=500.0)), 3)
+
+        # Longest leg of l_shape is (0,0)->(2000,0), so midpoint is (1000, 0)
+        self.assertEqual(longest_segment_midpoint(l_shape), (1000.0, 0.0))
+
 
 if __name__ == "__main__":
     unittest.main()

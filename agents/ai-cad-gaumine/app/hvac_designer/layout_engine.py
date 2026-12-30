@@ -106,6 +106,67 @@ def route_orthogonal(
     return [start, corner, end]
 
 
+def fillet_polyline(
+    points: list[Point2D], radius: float = 150.0, arc_segments: int = 5
+) -> list[Point2D]:
+    """Round interior corners of a 2D polyline with safe radius clamping."""
+    if len(points) < 3 or radius <= 0.0 or arc_segments < 2:
+        return list(points)
+    result: list[Point2D] = [points[0]]
+    for i in range(1, len(points) - 1):
+        p_prev, p_cur, p_next = points[i - 1], points[i], points[i + 1]
+        v1x, v1y = p_prev[0] - p_cur[0], p_prev[1] - p_cur[1]
+        v2x, v2y = p_next[0] - p_cur[0], p_next[1] - p_cur[1]
+        len1 = math.hypot(v1x, v1y)
+        len2 = math.hypot(v2x, v2y)
+        if len1 < 1e-6 or len2 < 1e-6:
+            result.append(p_cur)
+            continue
+        u1x, u1y = v1x / len1, v1y / len1
+        u2x, u2y = v2x / len2, v2y / len2
+        dot = max(-1.0, min(1.0, u1x * u2x + u1y * u2y))
+        angle = math.acos(dot)
+        # Skip nearly straight corners or 180-degree hairpins
+        if angle > math.radians(175.0) or angle < math.radians(5.0):
+            result.append(p_cur)
+            continue
+        tan_half = math.tan(angle / 2.0)
+        max_trim = min(len1, len2) * 0.4
+        eff_r = min(radius, max_trim * tan_half)
+        if eff_r < 5.0:
+            result.append(p_cur)
+            continue
+        trim = eff_r / tan_half
+        start_pt = (p_cur[0] + u1x * trim, p_cur[1] + u1y * trim)
+        end_pt = (p_cur[0] + u2x * trim, p_cur[1] + u2y * trim)
+        # Quadratic Bezier arc approximation through corner control point (smooth, zero winding bugs)
+        for s in range(arc_segments + 1):
+            t = s / arc_segments
+            mt = 1.0 - t
+            bx = mt * mt * start_pt[0] + 2.0 * mt * t * p_cur[0] + t * t * end_pt[0]
+            by = mt * mt * start_pt[1] + 2.0 * mt * t * p_cur[1] + t * t * end_pt[1]
+            result.append((round(bx, 2), round(by, 2)))
+    result.append(points[-1])
+    return result
+
+
+def longest_segment_midpoint(points: list[Point2D]) -> Point2D:
+    """Return the midpoint of the longest segment so labels sit right beside the pipe."""
+    if not points:
+        return (0.0, 0.0)
+    if len(points) == 1:
+        return points[0]
+    best_len = -1.0
+    best_mid = ((points[0][0] + points[-1][0]) / 2.0, (points[0][1] + points[-1][1]) / 2.0)
+    for i in range(len(points) - 1):
+        a, b = points[i], points[i + 1]
+        seg = math.hypot(b[0] - a[0], b[1] - a[1])
+        if seg > best_len:
+            best_len = seg
+            best_mid = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
+    return best_mid
+
+
 def polyline_length(points: list[Point2D]) -> float:
     return sum(
         math.hypot(points[i + 1][0] - points[i][0], points[i + 1][1] - points[i][1])
@@ -171,23 +232,25 @@ def draw_split_ac_1_to_1(
         layer="ME-AC-OUTDOOR",
     )
 
-    # 2. Route copper refrigerant pipe (thick green line for construction clarity)
-    gas_pts = (
+    # 2. Route copper refrigerant pipe (rounded 90° bend + thick green line)
+    raw_gas_pts = (
         gas_path
         if gas_path and len(gas_path) >= 2
         else route_orthogonal(indoor_pos, outdoor_pos, horizontal_first=True)
     )
+    gas_pts = fillet_polyline(raw_gas_pts, radius=150.0)
     cad.add_polyline(
         gas_pts, closed=False, layer="ME-AC-PIPE-GAS", constant_width=25.0
     )
-    gas_m = round(polyline_length(gas_pts) / 1000.0, 2)
+    gas_m = round(polyline_length(raw_gas_pts) / 1000.0, 2)
 
-    # 3. Route condensate drain pipe (dashed blue line + slope arrow + end marker)
-    drain_pts = (
+    # 3. Route condensate drain pipe (rounded 90° bend + dashed blue + slope arrow + end marker)
+    raw_drain_pts = (
         drain_path
         if drain_path and len(drain_path) >= 2
         else route_orthogonal(indoor_pos, drain_pos, horizontal_first=False)
     )
+    drain_pts = fillet_polyline(raw_drain_pts, radius=100.0)
     cad.add_polyline(
         drain_pts, closed=False, layer="ME-AC-PIPE-DRAIN", linetype="DASHED"
     )
@@ -206,13 +269,13 @@ def draw_split_ac_1_to_1(
         cad.add_line(tip, b1, layer="ME-AC-PIPE-DRAIN")
         cad.add_line(tip, b2, layer="ME-AC-PIPE-DRAIN")
     cad.add_circle(p_end, 60.0, layer="ME-AC-PIPE-DRAIN")
-    drain_m = round(polyline_length(drain_pts) / 1000.0, 2)
+    drain_m = round(polyline_length(raw_drain_pts) / 1000.0, 2)
 
-    # 4. Add non-overlapping construction tags & specifications
+    # 4. Add non-overlapping construction tags & specifications (with elevation H=+2.30m)
     in_offset = max(indoor_size[0], indoor_size[1]) / 2.0 + 180.0
     out_offset = max(outdoor_size[0], outdoor_size[1]) / 2.0 + 180.0
     cad.add_text(
-        f"{unit_code} | DL {model_code} ({spec.btu} BTU)",
+        f"{unit_code} | DL {model_code} ({spec.btu} BTU) | H=+2.30m",
         (indoor_pos[0], indoor_pos[1] + in_offset),
         height=120.0,
         layer="ME-AC-TEXT",
@@ -224,10 +287,8 @@ def draw_split_ac_1_to_1(
         layer="ME-AC-TEXT",
     )
 
-    gas_mid = (
-        (gas_pts[0][0] + gas_pts[-1][0]) / 2.0 + 120.0,
-        (gas_pts[0][1] + gas_pts[-1][1]) / 2.0,
-    )
+    gas_anchor = longest_segment_midpoint(raw_gas_pts)
+    gas_mid = (gas_anchor[0] + 100.0, gas_anchor[1] + 90.0)
     cad.add_text(
         f"Ong dong {preset.copper_pipe} + Bao on (L={gas_m}m)",
         gas_mid,
@@ -235,10 +296,8 @@ def draw_split_ac_1_to_1(
         layer="ME-AC-TEXT",
     )
 
-    drain_mid = (
-        (drain_pts[0][0] + drain_pts[-1][0]) / 2.0 - 120.0,
-        (drain_pts[0][1] + drain_pts[-1][1]) / 2.0 - 220.0,
-    )
+    drain_anchor = longest_segment_midpoint(raw_drain_pts)
+    drain_mid = (drain_anchor[0] + 100.0, drain_anchor[1] - 140.0)
     cad.add_text(
         f"Thoat ngung {preset.drain_pipe} doc i>=1% (L={drain_m}m)",
         drain_mid,
