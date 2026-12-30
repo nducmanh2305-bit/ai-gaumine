@@ -111,6 +111,49 @@ class TestProjectSurvey(unittest.TestCase):
                 self.assertIn("2 ảnh", msg_good)
                 self.assertEqual(proj.site_photos, ["khao_sat_f01.jpg", "khao_sat_f02.jpg"])
 
+    def test_adjacent_room_snapping_and_opening_symbols(self) -> None:
+        from app.project import compute_room_positions, detect_openings
+
+        rooms = [
+            RoomMeasurement("Phòng khách", 5000.0, 4000.0, 3000.0, "cửa đi chính, cửa sổ", wall_mm=220.0),
+            RoomMeasurement("PN Master", 4000.0, 3500.0, 3000.0, "hộp kỹ thuật", wall_mm=110.0, attach_dir="RIGHT"),
+            RoomMeasurement("WC", 2000.0, 1800.0, 2800.0, "cửa đi", wall_mm=110.0, attach_dir="TOP"),
+        ]
+        placed = compute_room_positions(rooms, origin=(0.0, 0.0))
+        self.assertEqual((placed[0][1], placed[0][2]), (0.0, 0.0))
+        # Second room shares separating max wall thickness (220mm)
+        self.assertEqual((placed[1][1], placed[1][2]), (5220.0, 0.0))
+        # Third room stacks above second room sharing 110mm wall
+        self.assertEqual((placed[2][1], placed[2][2]), (5220.0, 3610.0))
+
+        self.assertEqual(detect_openings("cửa đi chính, cửa sổ, hộp kỹ thuật"), {"door", "window", "shaft"})
+
+        cad = MockCadAdapter()
+        cad.connect()
+        res = draw_survey_floorplan(cad, rooms)
+        self.assertTrue(res.ok)
+        self.assertEqual(res.data["symbol_count"], 4)
+        layer_names = {l.name for l in cad.get_drawing_state().layers}
+        self.assertIn("KT-HT-CUA", layer_names)
+
+    def test_parse_sketch_rooms_normalizes_meters_and_handles_invalid(self) -> None:
+        from app.project import parse_sketch_rooms
+
+        raw = (
+            "Đọc được 2 phòng:\n"
+            "```json\n"
+            '{"rooms":[{"name":"Khách","length_mm":5.2,"width_mm":4.0,"wall_mm":220,"attach_dir":"RIGHT","note":"cửa chính"},'
+            '{"name":"Ngủ","length_mm":4000,"width_mm":3500,"wall_mm":110,"attach_dir":"TOP","note":"cửa sổ"}]}\n'
+            "```"
+        )
+        rooms = parse_sketch_rooms(raw)
+        self.assertEqual(len(rooms), 2)
+        self.assertEqual(rooms[0].length_mm, 5200.0)
+        self.assertEqual(rooms[0].width_mm, 4000.0)
+        self.assertEqual(rooms[0].wall_mm, 220.0)
+        self.assertEqual(rooms[1].attach_dir, "TOP")
+        self.assertEqual(parse_sketch_rooms("không có json"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

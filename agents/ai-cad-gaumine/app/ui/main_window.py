@@ -32,10 +32,13 @@ from app.project import (
     ProjectData,
     RoomMeasurement,
     VIDEO_EXTENSIONS,
+    build_sketch_prompt,
     draw_survey_floorplan,
+    encode_image_file_b64,
     import_site_photos,
     import_site_video,
     load_project,
+    parse_sketch_rooms,
     resolve_projects_dir,
     save_project,
 )
@@ -206,10 +209,74 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     rm_h_e = ctk.CTkEntry(rm_row, placeholder_text="Cao", width=55)
     rm_h_e.insert(0, "3000")
     rm_h_e.pack(side="left", padx=2)
-    rm_note_e = ctk.CTkEntry(rm_row, placeholder_text="Cửa/Ghi chú")
+    rm_note_e = ctk.CTkEntry(rm_row, placeholder_text="Cửa đi/cửa sổ/hộp KT")
     rm_note_e.pack(side="left", fill="x", expand=True, padx=(2, 0))
 
-    rooms_box = ctk.CTkTextbox(tab_survey, height=110)
+    rm_opts_row = ctk.CTkFrame(tab_survey, fg_color="transparent")
+    rm_opts_row.pack(fill="x", padx=6, pady=(2, 2))
+    ctk.CTkLabel(rm_opts_row, text="Tường:", width=44, anchor="w").pack(side="left")
+    wall_var = tk.StringVar(value="110")
+    ctk.CTkOptionMenu(rm_opts_row, variable=wall_var, values=["110", "220"], width=68, height=26).pack(side="left", padx=(0, 8))
+    ctk.CTkLabel(rm_opts_row, text="Ghép:", width=38, anchor="w").pack(side="left")
+    attach_map = {"Phải": "RIGHT", "Trái": "LEFT", "Trên": "TOP", "Dưới": "BOTTOM"}
+    attach_var = tk.StringVar(value="Phải")
+    ctk.CTkOptionMenu(rm_opts_row, variable=attach_var, values=list(attach_map.keys()), width=74, height=26).pack(side="left", padx=(0, 8))
+
+    def on_read_sketch() -> None:
+        from tkinter import filedialog
+
+        path = filedialog.askopenfilename(
+            title="Chọn ảnh chụp phác thảo tay",
+            filetypes=[("Ảnh phác thảo", "*.jpg *.jpeg *.png *.webp *.bmp"), ("Tất cả file", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            sketch_b64 = encode_image_file_b64(path)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Lỗi đọc ảnh", f"Không mở được ảnh phác thảo: {exc}")
+            return
+        sketch_btn.configure(state="disabled", text="Đang đọc...")
+        append_log(f"Đang gửi ảnh phác thảo '{Path(path).name}' để AI đọc số đo phòng...")
+        cur_state = cad.get_drawing_state()
+
+        def worker() -> None:
+            plan = executor.plan(
+                build_sketch_prompt(),
+                screenshot_b64=sketch_b64,
+                drawing_state=cur_state,
+            )
+
+            def finish() -> None:
+                sketch_btn.configure(state="normal", text="Đọc phác thảo")
+                parsed = parse_sketch_rooms(plan.reasoning)
+                if not parsed:
+                    msg = (
+                        "AI chưa trích được bảng số đo từ ảnh phác thảo. "
+                        "Hãy kiểm tra Cài đặt AI (model có hỗ trợ ảnh) hoặc nhập phòng thủ công."
+                    )
+                    append_log(msg)
+                    messagebox.showwarning("Chưa đọc được phác thảo", msg)
+                    return
+                current_project.rooms.extend(parsed)
+                refresh_rooms_box()
+                append_log(f"Đã đọc {len(parsed)} phòng từ ảnh phác thảo — bạn rà lại số đo rồi bấm 'Dựng mặt bằng hiện trạng CAD'.")
+
+            root.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    sketch_btn = ctk.CTkButton(
+        rm_opts_row,
+        text="Đọc phác thảo",
+        command=on_read_sketch,
+        height=26,
+        fg_color="#2b6cb0",
+        hover_color="#1d4e89",
+    )
+    sketch_btn.pack(side="right", fill="x", expand=True)
+
+    rooms_box = ctk.CTkTextbox(tab_survey, height=96)
     rooms_box.pack(fill="x", padx=6, pady=(4, 4))
 
     def sync_project_fields() -> None:
@@ -221,16 +288,17 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     def refresh_rooms_box() -> None:
         rooms_box.delete("1.0", "end")
         if not current_project.rooms:
-            rooms_box.insert("end", "(Chưa có phòng nào. Nhập thông số phía trên rồi bấm '+ Thêm phòng'.)\n")
+            rooms_box.insert("end", "(Chưa có phòng nào. Nhập thông số hoặc bấm 'Đọc phác thảo'.)\n")
         else:
             total = sum(r.area_m2 for r in current_project.rooms)
             for idx, r in enumerate(current_project.rooms, start=1):
                 note_txt = f" | {r.note}" if r.note else ""
+                pos_txt = f"T{r.wall_mm:.0f}•{r.attach_dir}" if idx > 1 else f"T{r.wall_mm:.0f}"
                 rooms_box.insert(
                     "end",
-                    f"{idx}. {r.name}: {r.length_mm:.0f}×{r.width_mm:.0f}×{r.height_mm:.0f} mm ({r.area_m2:.1f} m²){note_txt}\n",
+                    f"{idx}. {r.name}: {r.length_mm:.0f}×{r.width_mm:.0f}×{r.height_mm:.0f} ({r.area_m2:.1f}m²) [{pos_txt}]{note_txt}\n",
                 )
-            rooms_box.insert("end", f"→ Tổng diện tích: {total:.1f} m² | Ảnh hiện trạng: {len(current_project.site_photos)} file\n")
+            rooms_box.insert("end", f"→ Tổng: {total:.1f} m² | Ảnh hiện trạng: {len(current_project.site_photos)} file\n")
 
     def on_add_room() -> None:
         name = rm_name_e.get().strip() or f"Phòng {len(current_project.rooms) + 1}"
@@ -251,6 +319,8 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                 width_mm=width,
                 height_mm=height,
                 note=rm_note_e.get().strip(),
+                wall_mm=float(wall_var.get() or 110.0),
+                attach_dir=attach_map.get(attach_var.get(), "RIGHT"),
             )
         )
         rm_name_e.delete(0, "end")

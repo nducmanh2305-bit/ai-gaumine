@@ -10,6 +10,7 @@ from typing import Any
 
 
 STAGES: tuple[str, ...] = ("SURVEY", "CONCEPT", "3DNT", "DETAIL")
+ATTACH_DIRS: tuple[str, ...] = ("RIGHT", "LEFT", "TOP", "BOTTOM")
 
 
 def slugify_name(raw: str) -> str:
@@ -28,6 +29,8 @@ class RoomMeasurement:
     width_mm: float
     height_mm: float = 3000.0
     note: str = ""
+    wall_mm: float = 110.0
+    attach_dir: str = "RIGHT"
 
     @property
     def area_m2(self) -> float:
@@ -38,12 +41,23 @@ class RoomMeasurement:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> RoomMeasurement:
+        attach = str(data.get("attach_dir", "RIGHT")).strip().upper()
+        if attach not in ATTACH_DIRS:
+            attach = "RIGHT"
+        try:
+            wall = float(data.get("wall_mm", 110.0))
+        except (TypeError, ValueError):
+            wall = 110.0
+        if wall <= 0:
+            wall = 110.0
         return cls(
             name=str(data.get("name", "Phòng")).strip() or "Phòng",
             length_mm=float(data.get("length_mm", 4000.0)),
             width_mm=float(data.get("width_mm", 3500.0)),
             height_mm=float(data.get("height_mm", 3000.0)),
             note=str(data.get("note", "")).strip(),
+            wall_mm=wall,
+            attach_dir=attach,
         )
 
 

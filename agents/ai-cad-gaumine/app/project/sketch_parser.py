@@ -1,0 +1,109 @@
+"""Vision-assisted parser for hand-drawn site-survey floorplan sketches."""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from PIL import Image
+
+from .models import ATTACH_DIRS, RoomMeasurement
+
+
+def encode_image_file_b64(image_path: Path | str, max_width: int = 1600) -> str:
+    """Load, resize, and base64-encode a phone sketch photo for Vision AI."""
+    with Image.open(image_path) as im:
+        rgb = im.convert("RGB")
+        if rgb.width > max_width:
+            scale = max_width / float(rgb.width)
+            rgb = rgb.resize((max_width, max(1, int(rgb.height * scale))), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        rgb.save(buf, format="JPEG", quality=85)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def build_sketch_prompt() -> str:
+    """Build a crisp Vietnamese prompt to extract room measurements from a hand sketch."""
+    return (
+        "Hãy đọc kỹ ảnh chụp PHÁC THẢO TAY mặt bằng hiện trạng này (KHÔNG chạy tool CAD, để actions=[]). "
+        "Trích xuất danh sách từng phòng với kích thước (đổi sang đơn vị mm; nếu ghi 4.5m thì ghi 4500), "
+        "chiều cao trần (mặc định 3000 nếu không ghi), độ dày tường (110 hoặc 220 mm), "
+        "hướng ghép phòng tiếp theo so với phòng trước (RIGHT / LEFT / TOP / BOTTOM), "
+        "và ghi chú cửa đi, cửa sổ, cột, hộp kỹ thuật nếu thấy.\n"
+        "Trong trường 'reasoning', BẮT BUỘC trả về đúng 1 khối JSON:\n"
+        "```json\n"
+        "{\n"
+        '  "rooms": [\n'
+        '    {"name": "Phòng khách", "length_mm": 5000, "width_mm": 4000, "height_mm": 3000, "wall_mm": 110, "attach_dir": "RIGHT", "note": "cửa đi chính, cửa sổ"},\n'
+        '    {"name": "PN Master", "length_mm": 4000, "width_mm": 3500, "height_mm": 3000, "wall_mm": 110, "attach_dir": "RIGHT", "note": "cửa đi, hộp kỹ thuật"}\n'
+        "  ]\n"
+        "}\n"
+        "```"
+    )
+
+
+def _to_mm(val: Any, fallback: float) -> float:
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return fallback
+    if num <= 0:
+        return fallback
+    # Common hand-sketch shorthand: values < 50 are usually in meters (e.g., 4.5 -> 4500mm)
+    if num < 50.0:
+        return round(num * 1000.0, 1)
+    return round(num, 1)
+
+
+def parse_sketch_rooms(raw_text: str) -> list[RoomMeasurement]:
+    """Extract RoomMeasurement list from Vision AI JSON output."""
+    candidates: list[str] = [
+        m.group(1) for m in re.finditer(r"```(?:json)?\s*(\{.*?\})\s*```", raw_text, flags=re.DOTALL)
+    ]
+    bare = re.search(r'\{\s*"rooms"\s*:\s*\[.*?\]\s*\}', raw_text, flags=re.DOTALL)
+    if bare:
+        candidates.append(bare.group(0))
+
+    for raw in candidates:
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        raw_rooms = obj.get("rooms")
+        if not isinstance(raw_rooms, list):
+            continue
+        rooms: list[RoomMeasurement] = []
+        for idx, item in enumerate(raw_rooms, start=1):
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or f"Phòng {idx}").strip()
+            length_mm = _to_mm(item.get("length_mm"), 4000.0)
+            width_mm = _to_mm(item.get("width_mm"), 3500.0)
+            height_mm = _to_mm(item.get("height_mm"), 3000.0)
+            try:
+                wall_mm = float(item.get("wall_mm", 110.0))
+            except (TypeError, ValueError):
+                wall_mm = 110.0
+            if wall_mm <= 0:
+                wall_mm = 110.0
+            attach = str(item.get("attach_dir", "RIGHT")).strip().upper()
+            if attach not in ATTACH_DIRS:
+                attach = "RIGHT"
+            rooms.append(
+                RoomMeasurement(
+                    name=name,
+                    length_mm=length_mm,
+                    width_mm=width_mm,
+                    height_mm=height_mm,
+                    note=str(item.get("note", "")).strip(),
+                    wall_mm=wall_mm,
+                    attach_dir=attach,
+                )
+            )
+        if rooms:
+            return rooms
+    return []
