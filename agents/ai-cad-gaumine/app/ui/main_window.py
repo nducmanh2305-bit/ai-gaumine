@@ -40,6 +40,7 @@ from app.project import (
     export_survey_report,
     import_site_photos,
     import_site_video,
+    list_projects,
     load_project,
     parse_sketch_rooms,
     project_dir,
@@ -447,9 +448,25 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         _reset_room_form()
         refresh_rooms_box()
 
-    ctk.CTkButton(room_pick_row, text="Sửa", command=on_edit_room, width=54, height=26, fg_color="#d97706", hover_color="#b45309").pack(side="left", padx=2)
-    ctk.CTkButton(room_pick_row, text="Xóa 1", command=on_delete_one_room, width=58, height=26, fg_color="#8b2635", hover_color="#a83244").pack(side="left", padx=2)
-    ctk.CTkButton(room_pick_row, text="Xóa hết", command=on_clear_rooms, width=66, height=26, fg_color="#3b4252").pack(side="right", padx=(2, 0))
+    def _move_room(delta: int) -> None:
+        idx = _selected_room_index()
+        if idx is None:
+            return
+        new_idx = idx + delta
+        if not (0 <= new_idx < len(current_project.rooms)):
+            return
+        rooms = current_project.rooms
+        rooms[idx], rooms[new_idx] = rooms[new_idx], rooms[idx]
+        _reset_room_form()
+        refresh_rooms_box()
+        room_pick_var.set(f"{new_idx + 1}. {rooms[new_idx].name}")
+        append_log(f"Đã chuyển '{rooms[new_idx].name}' sang vị trí #{new_idx + 1}.")
+
+    ctk.CTkButton(room_pick_row, text="↑", command=lambda: _move_room(-1), width=28, height=26, fg_color="#3b4252").pack(side="left", padx=1)
+    ctk.CTkButton(room_pick_row, text="↓", command=lambda: _move_room(1), width=28, height=26, fg_color="#3b4252").pack(side="left", padx=1)
+    ctk.CTkButton(room_pick_row, text="Sửa", command=on_edit_room, width=48, height=26, fg_color="#d97706", hover_color="#b45309").pack(side="left", padx=2)
+    ctk.CTkButton(room_pick_row, text="Xóa 1", command=on_delete_one_room, width=52, height=26, fg_color="#8b2635", hover_color="#a83244").pack(side="left", padx=2)
+    ctk.CTkButton(room_pick_row, text="Xóa hết", command=on_clear_rooms, width=60, height=26, fg_color="#3b4252").pack(side="right", padx=(2, 0))
 
     def on_import_site_photos() -> None:
         from tkinter import filedialog
@@ -495,16 +512,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         p_path = save_project(current_project, projects_dir)
         append_log(f"Đã lưu hồ sơ dự án: {p_path}")
 
-    def on_open_project() -> None:
-        from tkinter import filedialog
-
-        path = filedialog.askopenfilename(
-            title="Mở file project.json",
-            filetypes=[("Project JSON", "project.json *.json")],
-        )
-        if not path:
-            return
-        loaded = load_project(Path(path))
+    def _apply_loaded_project(loaded: ProjectData) -> None:
         current_project.project_name = loaded.project_name
         current_project.client_name = loaded.client_name
         current_project.stage = loaded.stage
@@ -524,8 +532,65 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         refresh_3dnt_tab()
         append_log(f"Đã mở dự án: {loaded.project_name} ({len(loaded.rooms)} phòng).")
 
+    def on_open_project() -> None:
+        from tkinter import filedialog
+
+        saved = list_projects(projects_dir)
+        if not saved:
+            path = filedialog.askopenfilename(
+                title="Mở file project.json",
+                filetypes=[("Project JSON", "project.json *.json")],
+            )
+            if path:
+                _apply_loaded_project(load_project(Path(path)))
+            return
+
+        picker = ctk.CTkToplevel(root)
+        picker.title("Chọn dự án đã lưu")
+        picker.geometry("430x300")
+        picker.attributes("-topmost", True)
+        ctk.CTkLabel(picker, text="Danh sách dự án hiện có:", anchor="w").pack(
+            fill="x", padx=14, pady=(12, 4)
+        )
+        proj_labels = {
+            f"{p.project_name} ({len(p.rooms)} phòng • {sum(r.area_m2 for r in p.rooms):.1f} m²)": p
+            for p in saved
+        }
+        pick_var = tk.StringVar(value=next(iter(proj_labels)))
+        ctk.CTkOptionMenu(picker, variable=pick_var, values=list(proj_labels.keys())).pack(
+            fill="x", padx=14, pady=6
+        )
+
+        def load_selected() -> None:
+            _apply_loaded_project(proj_labels[pick_var.get()])
+            picker.destroy()
+
+        def browse_other() -> None:
+            path = filedialog.askopenfilename(
+                title="Mở file project.json",
+                filetypes=[("Project JSON", "project.json *.json")],
+            )
+            if path:
+                _apply_loaded_project(load_project(Path(path)))
+                picker.destroy()
+
+        brow = ctk.CTkFrame(picker, fg_color="transparent")
+        brow.pack(fill="x", padx=14, pady=(12, 12))
+        ctk.CTkButton(brow, text="Mở dự án này", command=load_selected, fg_color="#2d6a4f").pack(
+            side="left", fill="x", expand=True, padx=(0, 6)
+        )
+        ctk.CTkButton(brow, text="File khác...", command=browse_other, width=96, fg_color="#3b4252").pack(
+            side="right"
+        )
+
     def on_draw_survey_cad() -> None:
-        res = draw_survey_floorplan(cad, current_project.rooms)
+        sync_project_fields()
+        res = draw_survey_floorplan(
+            cad,
+            current_project.rooms,
+            project_name=current_project.project_name,
+            client_name=current_project.client_name,
+        )
         append_log(res.message)
         if res.ok:
             messagebox.showinfo("Đã dựng mặt bằng hiện trạng", res.message)

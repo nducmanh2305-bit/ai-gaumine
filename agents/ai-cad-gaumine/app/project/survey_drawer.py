@@ -66,6 +66,8 @@ def draw_survey_floorplan(
     cad: CadAdapter,
     rooms: list[RoomMeasurement],
     origin: Point2D = (0.0, 0.0),
+    project_name: str = "",
+    client_name: str = "",
 ) -> ActionResult:
     """Draw connected 2D rooms with thick walls (110/220), symbols, tags, and dims."""
     if not cad.is_connected():
@@ -193,6 +195,22 @@ def draw_survey_floorplan(
             (cur_x - wall - 350.0, cur_y + width / 2.0),
             layer="KT-HT-DIM",
         )
+
+    # Clean CAD title header positioned above the full floorplan bounding box
+    min_x = min(px - max(50.0, float(r.wall_mm)) for r, px, _ in placed)
+    max_y = max(py + float(r.width_mm) + max(50.0, float(r.wall_mm)) for r, _, py in placed)
+    title_parts = ["MAT BANG HIEN TRANG"]
+    if project_name.strip():
+        title_parts.append(project_name.strip().upper())
+    if client_name.strip():
+        title_parts.append(f"KH: {client_name.strip()}")
+    title_parts.append(f"{len(valid_rooms)} phong | Tong: {total_area:.1f} m2")
+    cad.add_text(
+        " — ".join(title_parts),
+        position=(min_x, max_y + 420.0),
+        height=240.0,
+        layer="KT-HT-TEXT",
+    )
 
     return ActionResult(
         ok=True,

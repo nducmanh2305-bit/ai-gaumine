@@ -207,6 +207,17 @@ class TestProjectSurvey(unittest.TestCase):
         self.assertEqual(parsed[0].door_edge, "TOP")
         self.assertEqual(parsed[0].window_edge, "LEFT")
 
+        res_hdr = draw_survey_floorplan(
+            cad,
+            [room],
+            origin=(0.0, 0.0),
+            project_name="Căn hộ A1",
+            client_name="Anh Minh",
+        )
+        self.assertTrue(res_hdr.ok)
+        texts = [e.payload.get("text", "") for e in cad._entities if e.kind == "Text"]
+        self.assertTrue(any("MAT BANG HIEN TRANG" in t and "CĂN HỘ A1" in t and "KH: Anh Minh" in t for t in texts))
+
 
 if __name__ == "__main__":
     unittest.main()
