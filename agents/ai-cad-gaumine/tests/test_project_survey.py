@@ -27,6 +27,8 @@ class TestProjectSurvey(unittest.TestCase):
             projects_dir = Path(tmp)
             photo = Path(photo_tmp) / "hien_trang_01.jpg"
             photo.write_bytes(b"\xff\xd8\xff\xd9")
+            pdf_file = Path(photo_tmp) / "so_do.pdf"
+            pdf_file.write_bytes(b"%PDF-1.4")
 
             proj = ProjectData(
                 project_name="Căn hộ Chị Trang",
@@ -40,14 +42,14 @@ class TestProjectSurvey(unittest.TestCase):
             saved_path = save_project(proj, projects_dir)
             self.assertTrue(saved_path.is_file())
 
-            added = import_site_photos(proj, [photo], projects_dir)
-            self.assertEqual(added, ["hien_trang_01.jpg"])
+            added = import_site_photos(proj, [photo, pdf_file], projects_dir)
+            self.assertEqual(added, ["hien_trang_01.jpg", "so_do.pdf"])
 
             loaded = load_project(saved_path)
             self.assertEqual(loaded.project_name, "Căn hộ Chị Trang")
             self.assertEqual(len(loaded.rooms), 2)
             self.assertEqual(loaded.rooms[0].area_m2, 20.0)
-            self.assertEqual(loaded.site_photos, ["hien_trang_01.jpg"])
+            self.assertEqual(loaded.site_photos, ["hien_trang_01.jpg", "so_do.pdf"])
             self.assertEqual(len(list_projects(projects_dir)), 1)
 
     def test_draw_survey_floorplan_requires_connection_and_rooms(self) -> None:

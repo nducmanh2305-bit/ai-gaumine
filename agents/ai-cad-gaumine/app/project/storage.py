@@ -11,7 +11,7 @@ from app.config import AppConfig
 from .models import ProjectData, slugify_name
 
 
-PHOTO_EXTENSIONS: frozenset[str] = frozenset({".jpg", ".jpeg", ".png", ".webp", ".bmp"})
+PHOTO_EXTENSIONS: frozenset[str] = frozenset({".jpg", ".jpeg", ".png", ".webp", ".bmp", ".pdf"})
 
 
 def resolve_projects_dir(config: AppConfig | None = None, base_dir: Path | None = None) -> Path:

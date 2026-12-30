@@ -482,9 +482,10 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
 
         sync_project_fields()
         paths = filedialog.askopenfilenames(
-            title="Chọn ảnh hoặc video hiện trạng",
+            title="Chọn file hiện trạng (Ảnh / PDF / Video)",
             filetypes=[
-                ("Ảnh & Video hiện trạng", "*.jpg *.jpeg *.png *.webp *.bmp *.mp4 *.mov *.avi *.mkv *.webm *.m4v"),
+                ("Hiện trạng (Ảnh / PDF / Video)", "*.jpg *.jpeg *.png *.webp *.bmp *.pdf *.mp4 *.mov *.avi *.mkv *.webm *.m4v"),
+                ("PDF", "*.pdf"),
                 ("Ảnh", "*.jpg *.jpeg *.png *.webp *.bmp"),
                 ("Video", "*.mp4 *.mov *.avi *.mkv *.webm *.m4v"),
                 ("Tất cả file", "*.*"),
@@ -492,12 +493,12 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         )
         if not paths:
             return
-        photos = [p for p in paths if Path(p).suffix.lower() not in VIDEO_EXTENSIONS]
+        files = [p for p in paths if Path(p).suffix.lower() not in VIDEO_EXTENSIONS]
         videos = [p for p in paths if Path(p).suffix.lower() in VIDEO_EXTENSIONS]
-        if photos:
-            added = import_site_photos(ctx.current_project, photos, ctx.projects_dir)
+        if files:
+            added = import_site_photos(ctx.current_project, files, ctx.projects_dir)
             refresh_rooms_box()
-            ctx.append_log(f"Đã lưu {len(added)} ảnh hiện trạng vào dự án '{ctx.current_project.project_name}'.")
+            ctx.append_log(f"Đã lưu {len(added)} file hiện trạng vào dự án '{ctx.current_project.project_name}'.")
         if videos:
             ctx.append_log(f"Đang tách khung hình từ {len(videos)} video hiện trạng...")
 
@@ -620,8 +621,8 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         photos_dir = project_dir(ctx.current_project.project_name, ctx.projects_dir) / "site_photos"
         if not photos_dir.is_dir():
             messagebox.showinfo(
-                "Chưa có ảnh hiện trạng",
-                "Dự án chưa có thư mục site_photos/. Hãy bấm 'Ảnh / Video' để nạp ảnh trước.",
+                "Chưa có file hiện trạng",
+                "Dự án chưa có thư mục site_photos/. Hãy bấm '+ Hiện trạng' để nạp ảnh/PDF/video trước.",
             )
             return
         try:
@@ -630,7 +631,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
             else:
                 subprocess.Popen(["xdg-open", str(photos_dir)])
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror("Không mở được thư mục ảnh", str(exc))
+            messagebox.showerror("Không mở được thư mục file hiện trạng", str(exc))
 
     def on_export_survey_report_click() -> None:
         sync_project_fields()
@@ -644,10 +645,10 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
 
     rm_btn_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
     rm_btn_row.pack(fill="x", padx=6, pady=(2, 4))
-    add_room_btn = ctx.ctk.CTkButton(rm_btn_row, text="+ Thêm phòng", command=on_add_room, width=98, height=28)
+    add_room_btn = ctx.ctk.CTkButton(rm_btn_row, text="+ Thêm phòng", command=on_add_room, width=96, height=28)
     add_room_btn.pack(side="left", padx=(0, 3))
-    ctx.ctk.CTkButton(rm_btn_row, text="Ảnh/Video", command=on_import_site_photos, width=76, height=28, fg_color="#0f766e").pack(side="left", padx=2)
-    ctx.ctk.CTkButton(rm_btn_row, text="Mở ảnh", command=on_open_site_photos_dir, width=62, height=28, fg_color="#3b4252").pack(side="left", padx=2)
+    ctx.ctk.CTkButton(rm_btn_row, text="+ Hiện trạng", command=on_import_site_photos, width=88, height=28, fg_color="#0f766e").pack(side="left", padx=2)
+    ctx.ctk.CTkButton(rm_btn_row, text="Mở file", command=on_open_site_photos_dir, width=58, height=28, fg_color="#3b4252").pack(side="left", padx=2)
     ctx.ctk.CTkButton(rm_btn_row, text="Xuất KS", command=on_export_survey_report_click, width=64, height=28, fg_color="#2b6cb0").pack(side="left", padx=2)
     ctx.ctk.CTkButton(rm_btn_row, text="Mở", command=on_open_project, width=42, height=28, fg_color="#3b4252").pack(side="right", padx=(2, 0))
     ctx.ctk.CTkButton(rm_btn_row, text="Lưu", command=on_save_project, width=46, height=28, fg_color="#2d6a4f").pack(side="right", padx=2)
