@@ -633,6 +633,43 @@ class TestProjectSurvey(unittest.TestCase):
         mep_entities = [e for e in cad._entities if e.layer == "KT-HT-MEP"]
         self.assertGreaterEqual(len(mep_entities), 4)
 
+    def test_opening_tags_and_title_block(self) -> None:
+        from app.cad_bridge import MockCadAdapter
+        from app.project.survey_drawer import draw_survey_floorplan, parse_opening_tag
+
+        self.assertEqual(parse_opening_tag("cửa đi D1 1140x2310", "door"), ("D1", "1140x2310", 1140.0))
+        self.assertEqual(parse_opening_tag("vách kính VK01 3345x2155 +0.770", "window"), ("VK01", "3345x2155 +0.770", 3345.0))
+        self.assertEqual(parse_opening_tag("cửa đi", "door", fallback_idx=2), ("D2", "", None))
+
+        cad = MockCadAdapter()
+        cad.connect()
+        rooms = [
+            RoomMeasurement(
+                name="Phòng khách",
+                length_mm=4450.0,
+                width_mm=3730.0,
+                height_mm=3080.0,
+                note="cửa đi D1 1140x2310, cửa sổ S2 1070x1470 +0.950",
+            )
+        ]
+        res = draw_survey_floorplan(
+            cad,
+            rooms,
+            origin=(0.0, 0.0),
+            project_name="P408 Chung cu X2B",
+            client_name="Chi Trang",
+        )
+        self.assertTrue(res.ok)
+        self.assertTrue(res.data["title_block_added"])
+        texts = [e.payload.get("text", "") for e in cad._entities if e.kind == "Text"]
+        self.assertIn("D1", texts)
+        self.assertIn("1140x2310", texts)
+        self.assertIn("S2", texts)
+        self.assertIn("1070x1470 +0.950", texts)
+        self.assertTrue(any("CHU DAU TU: CHI TRANG" in t for t in texts))
+        self.assertTrue(any("SO BAN VE: CT-01" in t for t in texts))
+        self.assertTrue(any(t.startswith("GHI CHU:") for t in texts))
+
 
 if __name__ == "__main__":
     unittest.main()

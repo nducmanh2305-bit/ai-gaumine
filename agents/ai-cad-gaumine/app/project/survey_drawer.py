@@ -187,6 +187,81 @@ def _draw_elevation_symbol(cad: CadAdapter, center: Point2D, label: str) -> None
     cad.add_text(label, position=(cx + r * 1.25, cy + 25.0), height=95.0, layer="KT-HT-TEXT")
 
 
+def parse_opening_tag(
+    note: str,
+    kind: str,
+    fallback_idx: int = 1,
+) -> tuple[str, str, float | None]:
+    """Parse door/window tag code and dimensions from note, e.g. 'D1 1140x2310' or 'S1 1475x1475 +0.825'."""
+    if kind == "door":
+        pat = r"\b(D[W\d]{1,3})\b(?:\s*(\d{3,4})\s*[x×*]\s*(\d{3,4}))?(?:\s*([±+\-]\d+(?:\.\d+)?))?"
+        default_code = f"D{fallback_idx}"
+    else:
+        pat = r"\b(S[W\d]{1,3}|VK\d{1,3})\b(?:\s*(\d{3,4})\s*[x×*]\s*(\d{3,4}))?(?:\s*([±+\-]\d+(?:\.\d+)?))?"
+        default_code = f"S{fallback_idx}"
+    match = re.search(pat, note or "", flags=re.IGNORECASE)
+    if not match:
+        return default_code, "", None
+    code = match.group(1).upper()
+    w_str, h_str, elev = match.group(2), match.group(3), match.group(4)
+    size_parts: list[str] = []
+    width_mm: float | None = None
+    if w_str and h_str:
+        size_parts.append(f"{w_str}x{h_str}")
+        try:
+            width_mm = float(w_str)
+        except ValueError:
+            width_mm = None
+    if elev:
+        size_parts.append(elev)
+    return code, " ".join(size_parts), width_mm
+
+
+def _draw_opening_tag(cad: CadAdapter, center: Point2D, code: str, size_label: str = "") -> None:
+    """Draw a circular door/window code bubble (D1, S1, VK01) and optional RxC text."""
+    cx, cy = float(center[0]), float(center[1])
+    r = 115.0
+    oct_pts = [
+        (round(cx + r * math.cos(math.radians(a)), 1), round(cy + r * math.sin(math.radians(a)), 1))
+        for a in range(0, 360, 45)
+    ]
+    cad.add_polyline(oct_pts, closed=True, layer="KT-HT-CUA")
+    cad.add_text(code, position=(cx - r * 0.55, cy - 45.0), height=95.0, layer="KT-HT-TEXT")
+    if size_label:
+        cad.add_text(size_label, position=(cx + r + 35.0, cy - 40.0), height=80.0, layer="KT-HT-TEXT")
+
+
+def draw_survey_title_block(
+    cad: CadAdapter,
+    origin: Point2D,
+    project_name: str = "",
+    client_name: str = "",
+    total_area_m2: float = 0.0,
+) -> None:
+    """Draw a compact A3-style architectural title block panel matching 1._HIỆN_TRẠNG.pdf."""
+    ox, oy = float(origin[0]), float(origin[1])
+    panel_w = 5850.0
+    row_h = 340.0
+    rows = [
+        "LUU Y: DON VI DO MM | CAO DO M | KIEM TRA THUC TE TRUOC THI CONG",
+        f"CHU DAU TU: {(client_name or 'CHUA NHAP').strip().upper()}",
+        f"TEN CONG TRINH: {(project_name or 'NOI THAT').strip().upper()} ({total_area_m2:.1f} m2)",
+        "TEN BAN VE: MAT BANG HIEN TRANG | TY LE: 1/40 | SO BAN VE: CT-01",
+    ]
+    total_h = len(rows) * row_h
+    cad.add_rectangle((ox, oy - total_h), panel_w, total_h, layer="KT-HT-TUONG")
+    for idx, text in enumerate(rows):
+        if idx > 0:
+            y_div = oy - idx * row_h
+            cad.add_line((ox, y_div), (ox + panel_w, y_div), layer="KT-HT-TUONG")
+        cad.add_text(
+            text,
+            position=(ox + 80.0, oy - (idx + 1) * row_h + 110.0),
+            height=110.0 if idx < 3 else 125.0,
+            layer="KT-HT-TEXT",
+        )
+
+
 def draw_room_schedule_table(
     cad: CadAdapter,
     rooms: list[RoomMeasurement],
@@ -414,6 +489,8 @@ def draw_survey_floorplan(
     placed = compute_room_positions(valid_rooms, origin=origin)
     total_area = 0.0
     symbol_count = 0
+    door_idx = 0
+    win_idx = 0
 
     for room, cur_x, cur_y in placed:
         length = float(room.length_mm)
@@ -438,24 +515,31 @@ def draw_survey_floorplan(
         # Schematic openings/shaft symbols inferred from Vietnamese room note
         openings = detect_openings(room.note)
         if "door" in openings:
+            door_idx += 1
+            d_code, d_size, d_parsed_w = parse_opening_tag(room.note, "door", fallback_idx=door_idx)
             edge = (room.door_edge or "BOTTOM").upper()
-            d_w = min(900.0, (width if edge in ("LEFT", "RIGHT") else length) * 0.35)
+            max_span = (width if edge in ("LEFT", "RIGHT") else length) * 0.65
+            d_w = min(d_parsed_w or min(900.0, max_span), max_span)
             if edge == "TOP":
                 hx, hy = cur_x + min(300.0, length * 0.1), cur_y + width
                 cad.add_line((hx, hy), (hx, hy - d_w), layer="KT-HT-CUA")
                 angles = (0.0, -22.5, -45.0, -67.5, -90.0)
+                tag_pos = (hx + d_w * 0.5, hy - d_w * 0.55)
             elif edge == "LEFT":
                 hx, hy = cur_x, cur_y + min(300.0, width * 0.1)
                 cad.add_line((hx, hy), (hx + d_w, hy), layer="KT-HT-CUA")
                 angles = (0.0, 22.5, 45.0, 67.5, 90.0)
+                tag_pos = (hx + d_w * 0.55, hy + d_w * 0.5)
             elif edge == "RIGHT":
                 hx, hy = cur_x + length, cur_y + min(300.0, width * 0.1)
                 cad.add_line((hx, hy), (hx - d_w, hy), layer="KT-HT-CUA")
                 angles = (90.0, 112.5, 135.0, 157.5, 180.0)
+                tag_pos = (hx - d_w * 0.55, hy + d_w * 0.5)
             else:  # BOTTOM
                 hx, hy = cur_x + min(300.0, length * 0.1), cur_y
                 cad.add_line((hx, hy), (hx, hy + d_w), layer="KT-HT-CUA")
                 angles = (0.0, 22.5, 45.0, 67.5, 90.0)
+                tag_pos = (hx + d_w * 0.5, hy + d_w * 0.55)
             arc_pts = [
                 (
                     round(hx + d_w * math.cos(math.radians(deg)), 1),
@@ -464,22 +548,28 @@ def draw_survey_floorplan(
                 for deg in angles
             ]
             cad.add_polyline(arc_pts, closed=False, layer="KT-HT-CUA")
+            _draw_opening_tag(cad, tag_pos, d_code, d_size)
             symbol_count += 1
 
         if "window" in openings:
+            win_idx += 1
+            w_code, w_size, w_parsed_w = parse_opening_tag(room.note, "window", fallback_idx=win_idx)
             edge = (room.window_edge or "TOP").upper()
             if edge in ("LEFT", "RIGHT"):
-                w_len = min(1400.0, width * 0.45)
+                w_len = min(w_parsed_w or min(1400.0, width * 0.45), width * 0.8)
                 wy0 = cur_y + (width - w_len) / 2.0
                 wx = (cur_x - wall / 2.0) if edge == "LEFT" else (cur_x + length + wall / 2.0)
                 cad.add_line((wx - 25.0, wy0), (wx - 25.0, wy0 + w_len), layer="KT-HT-CUA")
                 cad.add_line((wx + 25.0, wy0), (wx + 25.0, wy0 + w_len), layer="KT-HT-CUA")
+                w_tag_pos = (wx + (-220.0 if edge == "LEFT" else 220.0), wy0 + w_len / 2.0)
             else:
-                w_len = min(1400.0, length * 0.45)
+                w_len = min(w_parsed_w or min(1400.0, length * 0.45), length * 0.8)
                 wx0 = cur_x + (length - w_len) / 2.0
                 wy = (cur_y - wall / 2.0) if edge == "BOTTOM" else (cur_y + width + wall / 2.0)
                 cad.add_line((wx0, wy - 25.0), (wx0 + w_len, wy - 25.0), layer="KT-HT-CUA")
                 cad.add_line((wx0, wy + 25.0), (wx0 + w_len, wy + 25.0), layer="KT-HT-CUA")
+                w_tag_pos = (wx0 + w_len / 2.0, wy + (-220.0 if edge == "BOTTOM" else 220.0))
+            _draw_opening_tag(cad, w_tag_pos, w_code, w_size)
             symbol_count += 1
 
         custom_sizes = parse_symbol_sizes(room.note)
@@ -648,20 +738,34 @@ def draw_survey_floorplan(
     )
 
     draw_room_schedule_table(cad, valid_rooms, origin=(table_x, table_y))
+    table_h = (len(valid_rooms) + 2) * 340.0
+    draw_survey_title_block(
+        cad,
+        origin=(table_x, table_y - table_h - 450.0),
+        project_name=project_name,
+        client_name=client_name,
+        total_area_m2=total_area,
+    )
+    cad.add_text(
+        "GHI CHU: Tuong hien trang son hoan thien | Tran phang | Kiem tra cos.t, cos.d & MEP truoc thi cong.",
+        position=(min_x, min_y - 1250.0),
+        height=130.0,
+        layer="KT-HT-TEXT",
+    )
 
     extras: list[str] = []
     if plot_drawn:
         extras.append("ranh đất")
     if overall_dims_added:
         extras.append("DIM tổng")
-    extras.append("bảng thống kê")
+    extras.append("bảng thống kê & khung tên")
     dim_note = ", kèm " + " & ".join(extras)
     return ActionResult(
         ok=True,
         message=(
             f"Đã dựng mặt bằng hiện trạng ghép tường dày ({len(valid_rooms)} phòng, "
             f"{symbol_count} ký hiệu cửa/hộp KT/cột/dầm{dim_note}, tổng {total_area:.1f} m²) "
-            "trên KT-HT-RANHDAT / KT-HT-TUONG / KT-HT-CUA / KT-HT-KETCAU / KT-HT-TEXT / KT-HT-DIM."
+            "trên KT-HT-RANHDAT / KT-HT-TUONG / KT-HT-CUA / KT-HT-KETCAU / KT-HT-MEP / KT-HT-TEXT / KT-HT-DIM."
         ),
         data={
             "room_count": len(valid_rooms),
@@ -671,6 +775,7 @@ def draw_survey_floorplan(
             "overall_length_mm": overall_length,
             "overall_width_mm": overall_width,
             "schedule_table_added": True,
+            "title_block_added": True,
             "plot_drawn": plot_drawn,
             "plot_area_m2": plot_area_m2,
             "coverage_pct": coverage_pct,
