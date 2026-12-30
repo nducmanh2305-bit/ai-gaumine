@@ -18,11 +18,11 @@ from app.project import (
     build_land_title_prompt,
     build_sketch_prompt,
     draw_survey_floorplan,
-    encode_image_file_b64,
     export_survey_report,
     import_site_photos,
     import_site_video,
     list_projects,
+    load_document_for_vision,
     load_project,
     parse_land_title,
     parse_sketch_rooms,
@@ -73,23 +73,26 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         from tkinter import filedialog
 
         path = filedialog.askopenfilename(
-            title="Chọn ảnh chụp Sổ đỏ / Giấy chứng nhận QSDĐ",
-            filetypes=[("Ảnh Sổ đỏ", "*.jpg *.jpeg *.png *.webp *.bmp"), ("Tất cả file", "*.*")],
+            title="Chọn ảnh hoặc PDF Sổ đỏ / Giấy chứng nhận QSDĐ",
+            filetypes=[("Ảnh / PDF Sổ đỏ", "*.jpg *.jpeg *.png *.webp *.bmp *.pdf"), ("Tất cả file", "*.*")],
         )
         if not path:
             return
         try:
-            img_b64 = encode_image_file_b64(path)
+            img_b64, doc_text = load_document_for_vision(path)
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror("Lỗi đọc ảnh", f"Không mở được ảnh Sổ đỏ: {exc}")
+            messagebox.showerror("Lỗi đọc file", f"Không mở được file Sổ đỏ: {exc}")
             return
         land_btn.configure(state="disabled", text="Đang đọc...")
-        ctx.append_log(f"Đang gửi ảnh Sổ đỏ '{Path(path).name}' để AI đọc kích thước khu đất...")
+        ctx.append_log(f"Đang gửi Sổ đỏ '{Path(path).name}' để AI đọc kích thước khu đất...")
         cur_state = ctx.cad.get_drawing_state() if ctx.cad.is_connected() else None
+        prompt_text = build_land_title_prompt()
+        if doc_text:
+            prompt_text += f"\n\nNội dung chữ trích được từ PDF:\n{doc_text[:4000]}"
 
         def worker() -> None:
             plan = ctx.executor.plan(
-                build_land_title_prompt(),
+                prompt_text,
                 screenshot_b64=img_b64,
                 drawing_state=cur_state,
             )
@@ -172,23 +175,26 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         from tkinter import filedialog
 
         path = filedialog.askopenfilename(
-            title="Chọn ảnh chụp phác thảo tay",
-            filetypes=[("Ảnh phác thảo", "*.jpg *.jpeg *.png *.webp *.bmp"), ("Tất cả file", "*.*")],
+            title="Chọn ảnh hoặc PDF phác thảo tay",
+            filetypes=[("Ảnh / PDF phác thảo", "*.jpg *.jpeg *.png *.webp *.bmp *.pdf"), ("Tất cả file", "*.*")],
         )
         if not path:
             return
         try:
-            sketch_b64 = encode_image_file_b64(path)
+            sketch_b64, doc_text = load_document_for_vision(path)
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror("Lỗi đọc ảnh", f"Không mở được ảnh phác thảo: {exc}")
+            messagebox.showerror("Lỗi đọc file", f"Không mở được file phác thảo: {exc}")
             return
         sketch_btn.configure(state="disabled", text="Đang đọc...")
-        ctx.append_log(f"Đang gửi ảnh phác thảo '{Path(path).name}' để AI đọc số đo phòng...")
+        ctx.append_log(f"Đang gửi phác thảo '{Path(path).name}' để AI đọc số đo phòng...")
         cur_state = ctx.cad.get_drawing_state() if ctx.cad.is_connected() else None
+        prompt_text = build_sketch_prompt()
+        if doc_text:
+            prompt_text += f"\n\nNội dung chữ trích được từ PDF:\n{doc_text[:4000]}"
 
         def worker() -> None:
             plan = ctx.executor.plan(
-                build_sketch_prompt(),
+                prompt_text,
                 screenshot_b64=sketch_b64,
                 drawing_state=cur_state,
             )

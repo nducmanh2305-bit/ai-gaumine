@@ -342,6 +342,39 @@ class TestProjectSurvey(unittest.TestCase):
         texts = [e.payload.get("text", "") for e in cad2._entities if e.kind == "Text"]
         self.assertTrue(any("RANH DAT: 20.00m x 5.00m = 100.0 m2" in t for t in texts))
 
+    def test_load_document_for_vision_pdf_fallbacks(self) -> None:
+        from unittest.mock import patch
+
+        from app.project import load_document_for_vision
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "Thua_dat_100m2.pdf"
+            pdf.write_bytes(b"%PDF-1.4 mock")
+
+            with (
+                patch("app.project.sketch_parser._pdf_first_page_to_b64", return_value="b64img"),
+                patch("app.project.sketch_parser._pdf_extract_text", return_value="100m2"),
+            ):
+                b64, txt = load_document_for_vision(pdf)
+                self.assertEqual(b64, "b64img")
+                self.assertEqual(txt, "100m2")
+
+            with (
+                patch("app.project.sketch_parser._pdf_first_page_to_b64", return_value=None),
+                patch("app.project.sketch_parser._pdf_extract_text", return_value="Thua dat 5m x 20m"),
+            ):
+                b64, txt = load_document_for_vision(pdf)
+                self.assertIsNone(b64)
+                self.assertIn("5m x 20m", txt)
+
+            with (
+                patch("app.project.sketch_parser._pdf_first_page_to_b64", return_value=None),
+                patch("app.project.sketch_parser._pdf_extract_text", return_value=""),
+            ):
+                with self.assertRaises(ValueError) as ctx:
+                    load_document_for_vision(pdf)
+                self.assertIn("pymupdf", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

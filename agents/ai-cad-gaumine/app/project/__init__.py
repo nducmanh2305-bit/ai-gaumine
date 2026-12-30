@@ -6,6 +6,7 @@ from .sketch_parser import (
     build_land_title_prompt,
     build_sketch_prompt,
     encode_image_file_b64,
+    load_document_for_vision,
     parse_land_title,
     parse_sketch_rooms,
 )
@@ -47,6 +48,7 @@ __all__ = [
     "import_site_photos",
     "import_site_video",
     "list_projects",
+    "load_document_for_vision",
     "load_project",
     "parse_iso_layers",
     "parse_land_title",

@@ -14,16 +14,103 @@ from PIL import Image
 from .models import ATTACH_DIRS, PlotInfo, RoomMeasurement
 
 
-def encode_image_file_b64(image_path: Path | str, max_width: int = 1600) -> str:
-    """Load, resize, and base64-encode a phone sketch photo for Vision AI."""
-    with Image.open(image_path) as im:
-        rgb = im.convert("RGB")
-        if rgb.width > max_width:
-            scale = max_width / float(rgb.width)
-            rgb = rgb.resize((max_width, max(1, int(rgb.height * scale))), Image.Resampling.LANCZOS)
-        buf = io.BytesIO()
-        rgb.save(buf, format="JPEG", quality=85)
+def _pil_to_b64(im: Image.Image, max_width: int = 1600) -> str:
+    rgb = im.convert("RGB")
+    if rgb.width > max_width:
+        scale = max_width / float(rgb.width)
+        rgb = rgb.resize((max_width, max(1, int(rgb.height * scale))), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    rgb.save(buf, format="JPEG", quality=85)
     return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _pdf_first_page_to_b64(pdf_path: Path, max_width: int = 1600) -> str | None:
+    """Best-effort render of PDF page 1 to base64 JPEG (PyMuPDF -> pypdfium2 -> pdftoppm/pypdf)."""
+    # 1. PyMuPDF (fitz) — crispest cross-platform PDF renderer on Windows
+    try:
+        import fitz  # type: ignore[import-untyped]
+
+        with fitz.open(str(pdf_path)) as doc:
+            if len(doc) > 0:
+                pix = doc[0].get_pixmap(dpi=150)
+                mode = "RGBA" if pix.alpha else "RGB"
+                im = Image.frombytes(mode, (pix.width, pix.height), pix.samples)
+                return _pil_to_b64(im, max_width=max_width)
+    except Exception:  # noqa: BLE001
+        pass
+
+    # 2. pypdfium2 — lightweight pure-wheel PDF renderer
+    try:
+        import pypdfium2 as pdfium  # type: ignore[import-untyped]
+
+        pdf = pdfium.PdfDocument(str(pdf_path))
+        if len(pdf) > 0:
+            im = pdf[0].render(scale=2.0).to_pil()
+            return _pil_to_b64(im, max_width=max_width)
+    except Exception:  # noqa: BLE001
+        pass
+
+    # 3. Reuse existing repo helper (Poppler pdftoppm -> pypdf embedded images)
+    try:
+        import tempfile
+
+        from app.screen_context.reference_store import extract_pdf_page_images
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, imgs, _ = extract_pdf_page_images(pdf_path, Path(tmp), max_pages=1, dpi=150)
+            if ok and imgs:
+                with Image.open(imgs[0]) as im:
+                    return _pil_to_b64(im, max_width=max_width)
+    except Exception:  # noqa: BLE001
+        pass
+
+    return None
+
+
+def _pdf_extract_text(pdf_path: Path, max_pages: int = 2) -> str:
+    """Extract embedded text from PDF pages when no image renderer is available."""
+    try:
+        from pypdf import PdfReader  # type: ignore[import-untyped]
+
+        reader = PdfReader(str(pdf_path))
+        chunks = [(page.extract_text() or "").strip() for page in reader.pages[:max_pages]]
+        return "\n".join(c for c in chunks if c)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def load_document_for_vision(
+    file_path: Path | str, max_width: int = 1600
+) -> tuple[str | None, str]:
+    """Load an image or PDF file for AI analysis.
+
+    Returns ``(image_b64, extracted_text)``. PDFs try rendering page 1 first,
+    and also extract embedded text if available.
+    """
+    src = Path(file_path)
+    if src.suffix.lower() == ".pdf":
+        b64 = _pdf_first_page_to_b64(src, max_width=max_width)
+        text = _pdf_extract_text(src)
+        if b64 is None and not text:
+            raise ValueError(
+                f"Không đọc được nội dung PDF '{src.name}'. "
+                "Hãy cài 'pymupdf' (pip install pymupdf) hoặc 'pypdf', "
+                "hoặc xuất trang Sổ đỏ sang ảnh .jpg/.png rồi chọn lại."
+            )
+        return b64, text
+    with Image.open(src) as im:
+        return _pil_to_b64(im, max_width=max_width), ""
+
+
+def encode_image_file_b64(image_path: Path | str, max_width: int = 1600) -> str:
+    """Load, resize, and base64-encode a photo or PDF page 1 for Vision AI."""
+    b64, _ = load_document_for_vision(image_path, max_width=max_width)
+    if b64 is None:
+        raise ValueError(
+            f"File PDF '{Path(image_path).name}' chưa render được thành ảnh "
+            "(thiếu pymupdf / pypdfium2 / pdftoppm). Hãy xuất sang .jpg/.png."
+        )
+    return b64
 
 
 def build_sketch_prompt() -> str:
