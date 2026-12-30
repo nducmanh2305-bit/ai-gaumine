@@ -114,3 +114,112 @@ def update_from_github(
             return res
     except Exception as exc:  # noqa: BLE001
         return UpdateResult(ok=False, message=f"Lỗi cập nhật từ GitHub: {exc}")
+
+
+def install_autocad_bundle(
+    target_agent_dir: Path | None = None,
+    autocad_dir: str = r"C:\Program Files\Autodesk\AutoCAD 2027",
+    bundle_dir: Path | None = None,
+) -> UpdateResult:
+    """Build Gaumine.CadBridge.Plugin (Release) and install .bundle without CMD."""
+    import os
+    import subprocess
+    import sys
+
+    if sys.platform != "win32":
+        return UpdateResult(
+            ok=False, message="Chức năng cài Plugin AutoCAD chỉ chạy trên Windows."
+        )
+
+    agent_dir = target_agent_dir or Path(__file__).resolve().parent.parent
+    plugin_dir = agent_dir / "cad_plugin"
+    proj_path = plugin_dir / "src" / "Gaumine.CadBridge.Plugin" / "Gaumine.CadBridge.Plugin.csproj"
+    manifest_path = plugin_dir / "bundle" / "PackageContents.xml"
+    bin_dir = plugin_dir / "src" / "Gaumine.CadBridge.Plugin" / "bin" / "Release" / "net10.0-windows"
+
+    if not proj_path.is_file() or not manifest_path.is_file():
+        return UpdateResult(
+            ok=False,
+            message="Chưa thấy mã nguồn cad_plugin. Hãy bấm 'Cập nhật' trước rồi thử lại.",
+        )
+
+    # Ensure AutoCAD is closed so DLL files are not locked
+    try:
+        proc = subprocess.run(
+            ["tasklist", "/fi", "IMAGENAME eq acad.exe"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if "acad.exe" in (proc.stdout or "").lower():
+            return UpdateResult(
+                ok=False,
+                message="AutoCAD 2027 đang mở. Hãy đóng hẳn AutoCAD rồi bấm 'Cài Plugin' lại.",
+            )
+    except OSError:
+        pass
+
+    try:
+        build = subprocess.run(
+            [
+                "dotnet",
+                "build",
+                str(proj_path),
+                "-c",
+                "Release",
+                f"-p:AutoCadDir={autocad_dir}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+    except FileNotFoundError:
+        return UpdateResult(
+            ok=False,
+            message="Không tìm thấy lệnh 'dotnet'. Hãy cài .NET 10 SDK rồi thử lại.",
+        )
+    except subprocess.TimeoutExpired:
+        return UpdateResult(ok=False, message="Build plugin quá thời gian (180s).")
+
+    if build.returncode != 0:
+        detail = (build.stderr or build.stdout or "").strip().splitlines()
+        tail = "\n".join(detail[-6:]) if detail else f"exit code {build.returncode}"
+        return UpdateResult(
+            ok=False,
+            message=f"Build plugin thất bại:\n{tail}",
+        )
+
+    if bundle_dir is None:
+        appdata = os.environ.get("APPDATA", "").strip()
+        if not appdata:
+            return UpdateResult(ok=False, message="Không xác định được thư mục APPDATA.")
+        target_bundle = Path(appdata) / "Autodesk" / "ApplicationPlugins" / "GaumineCadBridge.bundle"
+    else:
+        target_bundle = bundle_dir
+
+    try:
+        if target_bundle.exists():
+            shutil.rmtree(target_bundle)
+        contents_dir = target_bundle / "Contents"
+        contents_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(manifest_path, target_bundle / "PackageContents.xml")
+        for dll_name in ("Gaumine.CadBridge.Plugin.dll", "Gaumine.CadBridge.Core.dll"):
+            src_dll = bin_dir / dll_name
+            if not src_dll.is_file():
+                return UpdateResult(ok=False, message=f"Thiếu file sau build: {src_dll}")
+            shutil.copy2(src_dll, contents_dir / dll_name)
+    except OSError as exc:
+        return UpdateResult(ok=False, message=f"Lỗi sao chép .bundle: {exc}")
+
+    return UpdateResult(
+        ok=True,
+        message=(
+            "Đã cài xong Plugin AutoCAD 2027 (V4 L1)!\n"
+            f"Vị trí: {target_bundle}\n\n"
+            "Bây giờ bạn mở lại AutoCAD 2027 là tự động nạp."
+        ),
+        updated_files=3,
+    )
+

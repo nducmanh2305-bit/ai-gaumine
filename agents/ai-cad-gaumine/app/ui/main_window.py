@@ -20,7 +20,7 @@ from app.config import (
     save_local_settings,
 )
 from app.screen_context import capture_primary_screen, save_capture_to_dir
-from app.updater import update_from_github
+from app.updater import install_autocad_bundle, update_from_github
 
 
 def launch_app(cad: CadAdapter, config: AppConfig) -> None:
@@ -82,6 +82,36 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         top_frame, text="Cập nhật", command=on_update_app, width=80, height=28
     )
     update_btn.pack(side="right", padx=(4, 2), pady=4)
+
+    def on_install_plugin() -> None:
+        plugin_btn.configure(state="disabled", text="Đang cài...")
+        append_log("Đang build và cài đặt Plugin AutoCAD 2027 (.bundle)...")
+
+        def worker() -> None:
+            res = install_autocad_bundle()
+
+            def finish() -> None:
+                plugin_btn.configure(state="normal", text="Cài Plugin")
+                append_log(res.message)
+                if res.ok:
+                    messagebox.showinfo("Cài Plugin hoàn tất", res.message)
+                else:
+                    messagebox.showerror("Chưa cài được Plugin", res.message)
+
+            root.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    plugin_btn = ctk.CTkButton(
+        top_frame,
+        text="Cài Plugin",
+        command=on_install_plugin,
+        width=84,
+        height=28,
+        fg_color="#2d6a4f",
+        hover_color="#1b4332",
+    )
+    plugin_btn.pack(side="right", padx=(2, 2), pady=4)
 
     doc_var = tk.StringVar(value="(Chưa có tab)")
 
