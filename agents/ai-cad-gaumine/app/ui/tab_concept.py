@@ -49,46 +49,6 @@ def build_concept_tab(parent: Any, ctx: UiContext) -> None:
         height=28,
     ).pack(side="left", padx=(0, 6))
 
-    def on_load_company_iso() -> None:
-        from tkinter import filedialog
-
-        paths = filedialog.askopenfilenames(
-            title="Chọn file bộ ISO công ty (.dwg / .pdf / .txt / .md)",
-            filetypes=[("ISO / Quy chuẩn", "*.dwg *.pdf *.txt *.md *.png *.jpg *.jpeg *.webp"), ("Tất cả file", "*.*")],
-        )
-        if not paths:
-            return
-        normal_paths: list[str] = []
-        messages: list[str] = []
-        for p in paths:
-            if str(p).lower().endswith(".dwg"):
-                ok, msg = import_iso_from_dwg(p, cad=ctx.cad, iso_dir=ctx.company_iso_dir)
-                messages.append(msg)
-                ctx.append_log(msg)
-                if not ok:
-                    messagebox.showwarning("Chưa trích được ISO .dwg", msg)
-            else:
-                normal_paths.append(p)
-        if normal_paths:
-            added = add_reference_files(normal_paths, note="ISO công ty", store_dir=ctx.company_iso_dir)
-            msg = f"Đã nạp {len(added)} tài liệu ISO công ty làm quy chuẩn Concept."
-            messages.append(msg)
-            ctx.append_log(msg)
-        iso_btn.configure(text=f"ISO ({len(list_references(ctx.company_iso_dir))})")
-        if messages:
-            messagebox.showinfo("Kho ISO công ty", "\n\n".join(messages))
-
-    iso_count = len(list_references(ctx.company_iso_dir))
-    iso_btn = ctx.ctk.CTkButton(
-        c_top,
-        text=f"ISO ({iso_count})" if iso_count else "ISO",
-        command=on_load_company_iso,
-        width=118,
-        height=28,
-        fg_color="#3b4252",
-    )
-    iso_btn.pack(side="left", padx=2)
-
     base_var = tk.StringVar(value="PA1")
     ctx.ctk.CTkOptionMenu(c_top, variable=base_var, values=["PA1", "PA2"], width=72, height=28).pack(side="right")
     ctx.ctk.CTkLabel(c_top, text="Base:", width=38, anchor="e").pack(side="right", padx=(4, 2))

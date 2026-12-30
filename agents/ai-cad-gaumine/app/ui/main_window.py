@@ -13,6 +13,12 @@ from app.agent_core import AgentExecutor, PlannedAction
 from app.cad_bridge.base import CadAdapter
 from app.config import AppConfig
 from app.project import ProjectData, resolve_projects_dir
+from app.screen_context.reference_store import (
+    add_reference_files,
+    clear_references,
+    import_iso_from_dwg,
+    list_references,
+)
 from app.screen_context.suggestion_card import render_suggestion_preview
 from app.updater import install_autocad_bundle, launch_autocad, update_from_github
 
@@ -106,35 +112,123 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     )
     open_cad_btn.grid(row=0, column=0, sticky="ew", padx=(0, 4))
 
-    def on_install_plugin() -> None:
-        plugin_btn.configure(state="disabled", text="Đang cài...")
-        append_log("Đang build và cài đặt Plugin AutoCAD 2027 (.bundle)...")
+    def open_setup_dialog() -> None:
+        win = ctk.CTkToplevel(root)
+        win.title("Cài đặt & Thiết lập ban đầu")
+        win.geometry("460x320")
+        win.attributes("-topmost", True)
 
-        def worker() -> None:
-            res = install_autocad_bundle()
+        ctk.CTkLabel(
+            win,
+            text="Thiết lập ban đầu (dùng 1 lần)",
+            font=("", 14, "bold"),
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(14, 8))
 
-            def finish() -> None:
-                plugin_btn.configure(state="normal", text="Cài Plugin")
-                append_log(res.message)
-                if res.ok:
-                    messagebox.showinfo("Cài Plugin hoàn tất", res.message)
+        # --- Section 1: Kho ISO công ty ---
+        iso_card = ctk.CTkFrame(win, fg_color="#1e293b", corner_radius=8)
+        iso_card.pack(fill="x", padx=16, pady=(0, 8))
+
+        iso_status_var = tk.StringVar()
+
+        def _refresh_iso_label() -> None:
+            cnt = len(list_references(ctx.company_iso_dir))
+            iso_status_var.set(f"Kho ISO công ty: {cnt} tài liệu")
+
+        _refresh_iso_label()
+        ctk.CTkLabel(iso_card, textvariable=iso_status_var, anchor="w", font=("", 12, "bold")).pack(
+            fill="x", padx=12, pady=(8, 4)
+        )
+        iso_btns = ctk.CTkFrame(iso_card, fg_color="transparent")
+        iso_btns.pack(fill="x", padx=12, pady=(0, 10))
+
+        def _load_iso() -> None:
+            from tkinter import filedialog
+
+            paths = filedialog.askopenfilenames(
+                title="Chọn file bộ ISO công ty (.dwg / .pdf / .txt / .md)",
+                filetypes=[("ISO / Quy chuẩn", "*.dwg *.pdf *.txt *.md *.png *.jpg *.jpeg *.webp"), ("Tất cả file", "*.*")],
+                parent=win,
+            )
+            if not paths:
+                return
+            normal_paths: list[str] = []
+            messages: list[str] = []
+            for p in paths:
+                if str(p).lower().endswith(".dwg"):
+                    ok, msg = import_iso_from_dwg(p, cad=cad, iso_dir=ctx.company_iso_dir)
+                    messages.append(msg)
+                    append_log(msg)
+                    if not ok:
+                        messagebox.showwarning("Chưa trích được ISO .dwg", msg, parent=win)
                 else:
-                    messagebox.showerror("Chưa cài được Plugin", res.message)
+                    normal_paths.append(p)
+            if normal_paths:
+                added = add_reference_files(normal_paths, note="ISO công ty", store_dir=ctx.company_iso_dir)
+                msg = f"Đã nạp {len(added)} tài liệu ISO công ty làm quy chuẩn Concept."
+                messages.append(msg)
+                append_log(msg)
+            _refresh_iso_label()
+            if messages:
+                messagebox.showinfo("Kho ISO công ty", "\n\n".join(messages), parent=win)
 
-            root.after(0, finish)
+        def _open_iso_dir() -> None:
+            import os
 
-        threading.Thread(target=worker, daemon=True).start()
+            ctx.company_iso_dir.mkdir(parents=True, exist_ok=True)
+            if sys.platform == "win32":
+                os.startfile(str(ctx.company_iso_dir))  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["xdg-open", str(ctx.company_iso_dir)])
 
-    plugin_btn = ctk.CTkButton(
-        sys_frame,
-        text="Cài Plugin",
-        command=on_install_plugin,
-        height=30,
-        corner_radius=8,
-        fg_color="#0f766e",
-        hover_color="#115e59",
-    )
-    plugin_btn.grid(row=0, column=1, sticky="ew", padx=4)
+        def _clear_iso() -> None:
+            if messagebox.askyesno("Xóa kho ISO", "Xóa toàn bộ tài liệu trong kho ISO công ty?", parent=win):
+                clear_references(ctx.company_iso_dir)
+                _refresh_iso_label()
+                append_log("Đã xóa kho ISO công ty.")
+
+        ctk.CTkButton(iso_btns, text="Nạp ISO", command=_load_iso, width=96, height=28, fg_color="#2563eb").pack(side="left", padx=(0, 6))
+        ctk.CTkButton(iso_btns, text="Mở thư mục", command=_open_iso_dir, width=96, height=28, fg_color="#334155").pack(side="left", padx=(0, 6))
+        ctk.CTkButton(iso_btns, text="Xóa kho", command=_clear_iso, width=78, height=28, fg_color="#8b2635").pack(side="left")
+
+        # --- Section 2: Plugin AutoCAD ---
+        plug_card = ctk.CTkFrame(win, fg_color="#1e293b", corner_radius=8)
+        plug_card.pack(fill="x", padx=16, pady=(0, 8))
+        ctk.CTkLabel(plug_card, text="AutoCAD 2027 Plugin (.bundle IPC)", anchor="w", font=("", 12, "bold")).pack(
+            fill="x", padx=12, pady=(8, 4)
+        )
+
+        def _install_plugin() -> None:
+            inst_btn.configure(state="disabled", text="Đang cài...")
+            append_log("Đang build và cài đặt Plugin AutoCAD 2027 (.bundle)...")
+
+            def worker() -> None:
+                res = install_autocad_bundle()
+
+                def finish() -> None:
+                    inst_btn.configure(state="normal", text="Cài Plugin")
+                    append_log(res.message)
+                    if res.ok:
+                        messagebox.showinfo("Cài Plugin hoàn tất", res.message, parent=win)
+                    else:
+                        messagebox.showerror("Chưa cài được Plugin", res.message, parent=win)
+
+                root.after(0, finish)
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        inst_btn = ctk.CTkButton(plug_card, text="Cài Plugin", command=_install_plugin, width=120, height=28, fg_color="#0f766e")
+        inst_btn.pack(anchor="w", padx=12, pady=(0, 10))
+
+        # --- Section 3: Environment paths ---
+        info_txt = (
+            f"Python: {sys.executable}\n"
+            f"Thư mục xuất: {config.resolve_export_dir()}\n"
+            f"Kho ISO: {ctx.company_iso_dir}"
+        )
+        ctk.CTkLabel(win, text=info_txt, anchor="w", justify="left", text_color="#94a3b8", font=("", 11)).pack(
+            fill="x", padx=16, pady=(2, 10)
+        )
 
     def on_update_app() -> None:
         update_btn.configure(state="disabled", text="Đang tải...")
@@ -169,7 +263,17 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         fg_color="#334155",
         hover_color="#475569",
     )
-    update_btn.grid(row=0, column=2, sticky="ew", padx=(4, 0))
+    update_btn.grid(row=0, column=1, sticky="ew", padx=4)
+
+    ctk.CTkButton(
+        sys_frame,
+        text="Cài đặt",
+        command=open_setup_dialog,
+        height=30,
+        corner_radius=8,
+        fg_color="#475569",
+        hover_color="#64748b",
+    ).grid(row=0, column=2, sticky="ew", padx=(4, 0))
 
     # --- 4-Stage Studio Workflow Tabs ---
     current_project = ProjectData(project_name="Du an moi")
