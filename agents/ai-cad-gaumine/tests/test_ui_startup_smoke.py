@@ -133,6 +133,8 @@ class TestUiStartupSmoke(unittest.TestCase):
         self.assertIn("create_desktop_shortcut.ps1", bat_txt)
         self.assertIn("OneDrive\\Desktop", bat_txt)
         self.assertIn("-m app.main", bat_txt)
+        self.assertIn("\r\n", bat.read_bytes().decode("ascii"))
+        ps1.read_bytes().decode("ascii")
 
 
 if __name__ == "__main__":
