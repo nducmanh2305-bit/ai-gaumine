@@ -62,6 +62,25 @@ class TestUpdater(unittest.TestCase):
             self.assertEqual(again, created)
             self.assertEqual(created.read_text(encoding="utf-8"), "custom")
 
+    def test_ensure_desktop_shortcut_onedrive_fallback(self) -> None:
+        from unittest.mock import patch
+
+        from app.updater import ensure_desktop_shortcut
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            agent_dir = tmp_path / "agent"
+            fake_home = tmp_path / "home"
+            onedrive_desktop = fake_home / "OneDrive" / "Desktop"
+            agent_dir.mkdir()
+            onedrive_desktop.mkdir(parents=True)
+
+            with patch("pathlib.Path.home", return_value=fake_home):
+                created = ensure_desktop_shortcut(agent_dir)
+            self.assertEqual(created, onedrive_desktop / "AI CAD Gaumine.bat")
+            assert created is not None
+            self.assertTrue(created.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

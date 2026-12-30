@@ -59,14 +59,23 @@ def apply_zip_update(zip_path: Path, target_agent_dir: Path) -> UpdateResult:
         )
 
 
+def _resolve_desktop_dir(desktop_dir: Path | None = None) -> Path | None:
+    if desktop_dir is not None:
+        return desktop_dir if desktop_dir.exists() else None
+    for candidate in (Path.home() / "OneDrive" / "Desktop", Path.home() / "Desktop"):
+        if candidate.exists():
+            return candidate
+    return None
+
+
 def ensure_desktop_shortcut(
     target_agent_dir: Path | None = None,
     desktop_dir: Path | None = None,
 ) -> Path | None:
     """Create a Desktop .bat launcher if neither .lnk nor .bat exists yet."""
     agent_dir = (target_agent_dir or Path(__file__).resolve().parent.parent).resolve()
-    desktop = desktop_dir or (Path.home() / "Desktop")
-    if not desktop.exists():
+    desktop = _resolve_desktop_dir(desktop_dir)
+    if desktop is None:
         return None
     lnk_path = desktop / "AI CAD Gaumine.lnk"
     bat_path = desktop / "AI CAD Gaumine.bat"
