@@ -223,3 +223,60 @@ def install_autocad_bundle(
         updated_files=3,
     )
 
+
+def launch_autocad(autocad_exe: Path | None = None) -> UpdateResult:
+    """Launch AutoCAD 2027 directly (skipping duplicate launch if already running)."""
+    import subprocess
+    import sys
+
+    if sys.platform != "win32":
+        return UpdateResult(ok=False, message="Chức năng mở AutoCAD chỉ chạy trên Windows.")
+
+    try:
+        proc = subprocess.run(
+            ["tasklist", "/fi", "IMAGENAME eq acad.exe"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if "acad.exe" in (proc.stdout or "").lower():
+            return UpdateResult(
+                ok=True,
+                message="AutoCAD đang mở sẵn rồi — bạn chuyển sang cửa sổ AutoCAD để làm việc nhé.",
+            )
+    except OSError:
+        pass
+
+    exe_path = autocad_exe
+    if exe_path is None:
+        default_2027 = Path(r"C:\Program Files\Autodesk\AutoCAD 2027\acad.exe")
+        if default_2027.is_file():
+            exe_path = default_2027
+        else:
+            autodesk_root = Path(r"C:\Program Files\Autodesk")
+            if autodesk_root.is_dir():
+                candidates = sorted(autodesk_root.glob("AutoCAD */acad.exe"), reverse=True)
+                if candidates:
+                    exe_path = candidates[0]
+
+    if exe_path is None or not exe_path.is_file():
+        return UpdateResult(
+            ok=False,
+            message=(
+                "Không tìm thấy AutoCAD (acad.exe) trong C:\\Program Files\\Autodesk. "
+                "Hãy kiểm tra lại đường dẫn cài đặt AutoCAD 2027."
+            ),
+        )
+
+    try:
+        subprocess.Popen([str(exe_path)], close_fds=True)
+    except OSError as exc:
+        return UpdateResult(ok=False, message=f"Không mở được AutoCAD: {exc}")
+
+    return UpdateResult(
+        ok=True,
+        message=f"Đang mở AutoCAD ({exe_path.parent.name})... Chờ vài giây để plugin tự nạp.",
+    )
+
+

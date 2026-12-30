@@ -20,7 +20,7 @@ from app.config import (
     save_local_settings,
 )
 from app.screen_context import capture_primary_screen, save_capture_to_dir
-from app.updater import install_autocad_bundle, update_from_github
+from app.updater import install_autocad_bundle, launch_autocad, update_from_github
 
 
 def launch_app(cad: CadAdapter, config: AppConfig) -> None:
@@ -112,6 +112,23 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         hover_color="#1b4332",
     )
     plugin_btn.pack(side="right", padx=(2, 2), pady=4)
+
+    def on_open_cad() -> None:
+        res = launch_autocad()
+        append_log(res.message)
+        if not res.ok:
+            messagebox.showerror("Không mở được AutoCAD", res.message)
+
+    open_cad_btn = ctk.CTkButton(
+        top_frame,
+        text="Mở CAD",
+        command=on_open_cad,
+        width=74,
+        height=28,
+        fg_color="#1d4e89",
+        hover_color="#163b66",
+    )
+    open_cad_btn.pack(side="right", padx=(2, 2), pady=4)
 
     doc_var = tk.StringVar(value="(Chưa có tab)")
 
