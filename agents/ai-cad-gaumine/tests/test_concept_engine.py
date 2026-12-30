@@ -147,6 +147,30 @@ class TestConceptEngine(unittest.TestCase):
             self.assertFalse(png_p.exists())
             self.assertFalse(pdf_p.exists())
 
+    def test_parse_bare_and_truncated_json(self) -> None:
+        # 1. Bare unfenced JSON object parses cleanly
+        bare = (
+            '{"options":['
+            '{"code":"PA1","title":"Hiện đại","functional_layout":"Khách liền bếp","moodboard_materials":"Gỗ sồi"},'
+            '{"code":"PA2","title":"Tối giản","functional_layout":"Ngăn vách kính","moodboard_materials":"Đá sáng"}'
+            '],"selected_base":"PA1","persuasion_script":"Chọn PA1"}'
+        )
+        pkg = parse_concept_reply(bare, project_name="Nhà dân")
+        self.assertEqual(pkg.options[0].title, "Hiện đại")
+        self.assertEqual(pkg.options[0].functional_layout, "Khách liền bếp")
+        self.assertEqual(pkg.options[1].title, "Tối giản")
+
+        # 2. Truncated JSON never leaks raw '{"options":' into functional_layout
+        trunc = (
+            '{"options": [{"code": "PA1", "role": "Chính", '
+            '"title": "Hiện đại Tối giản & Không gian mở", '
+            '"functional_layout": "Bố trí không gian liên'
+        )
+        pkg_t = parse_concept_reply(trunc, project_name="Nhà dân")
+        self.assertNotIn('{"options"', pkg_t.options[0].functional_layout)
+        self.assertEqual(pkg_t.options[0].title, "Hiện đại Tối giản & Không gian mở")
+        self.assertEqual(pkg_t.options[0].functional_layout, "Bố trí không gian liên")
+
 
 if __name__ == "__main__":
     unittest.main()

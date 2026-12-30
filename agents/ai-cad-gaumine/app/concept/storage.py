@@ -79,6 +79,7 @@ def parse_concept_reply(
 ) -> ConceptPackage:
     """Parse AI reply into ConceptPackage with graceful fallback if JSON is absent."""
     parsed: dict | None = None
+    # 1. Try fenced ```json ... ``` blocks first
     for m in re.finditer(r"```(?:json)?\s*(\{.*?\})\s*```", raw_text, flags=re.DOTALL):
         try:
             obj = json.loads(m.group(1))
@@ -88,15 +89,43 @@ def parse_concept_reply(
         except json.JSONDecodeError:
             continue
 
+    # 2. Try bare unfenced JSON object containing "options"
     if parsed is None:
-        clean = raw_text.strip() or "Chưa có phản hồi từ AI — hãy kiểm tra kết nối AI hoặc nhập nội dung thủ công."
+        decoder = json.JSONDecoder()
+        for m in re.finditer(r"\{\s*\"options\"\s*:", raw_text):
+            try:
+                obj, _ = decoder.raw_decode(raw_text[m.start():])
+                if isinstance(obj, dict) and isinstance(obj.get("options"), list):
+                    parsed = obj
+                    break
+            except json.JSONDecodeError:
+                continue
+
+    if parsed is None:
+        clean = raw_text.strip()
+        # Never dump raw/truncated JSON into the Moodboard card
+        if clean.startswith("{") or '"options"' in clean or '"functional_layout"' in clean:
+            title_m = re.search(r'"title"\s*:\s*"([^"]+)', clean)
+            layout_m = re.search(r'"functional_layout"\s*:\s*"([^"]+)', clean)
+            mat_m = re.search(r'"moodboard_materials"\s*:\s*"([^"]+)', clean)
+            pa1_title = title_m.group(1).strip() if title_m else "Phương án chính (Đề xuất)"
+            pa1_layout = (
+                layout_m.group(1).strip()
+                if layout_m
+                else "Phản hồi AI bị cắt ngắn chưa đúng định dạng — hãy bấm tạo lại."
+            )
+            pa1_mat = mat_m.group(1).strip() if mat_m else "Cập nhật vật liệu theo bộ ISO công ty."
+        else:
+            pa1_title = "Phương án chính (Đề xuất)"
+            pa1_layout = clean[:240] or "Chưa có phản hồi từ AI — hãy kiểm tra kết nối AI hoặc nhập nội dung thủ công."
+            pa1_mat = "Cập nhật vật liệu theo bộ ISO công ty."
         options = [
             ConceptOption(
                 code="PA1",
-                title="Phương án chính (Đề xuất)",
+                title=pa1_title,
                 role="Chính (Chủ trì đề xuất)",
-                functional_layout=clean[:240],
-                moodboard_materials="Cập nhật vật liệu theo bộ ISO công ty.",
+                functional_layout=pa1_layout,
+                moodboard_materials=pa1_mat,
                 pros=["Tối ưu công năng theo đề bài"],
                 cons=["Cần rà soát kích thước thực tế trên CAD"],
             ),
