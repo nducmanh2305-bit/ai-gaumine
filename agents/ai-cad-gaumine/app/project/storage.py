@@ -78,3 +78,64 @@ def import_site_photos(
         added.append(src.name)
     save_project(project, projects_dir)
     return added
+
+
+def export_survey_report(project: ProjectData, projects_dir: Path) -> tuple[Path, Path]:
+    """Export a clean survey summary sheet as both Markdown (.md) and Excel-friendly CSV (.csv)."""
+    import csv
+
+    target_dir = project_dir(project.project_name, projects_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    md_path = target_dir / "survey_report.md"
+    csv_path = target_dir / "survey_report.csv"
+
+    total_area = round(sum(r.area_m2 for r in project.rooms), 2)
+
+    # Markdown report
+    lines = [
+        f"# PHIẾU KHẢO SÁT HIỆN TRẠNG — {project.project_name}",
+        f"- **Khách hàng:** {project.client_name or '(Chưa nhập)'}",
+        f"- **Ngày tạo:** {project.created_at}",
+        f"- **Số phòng:** {len(project.rooms)} | **Tổng diện tích:** {total_area:.2f} m²",
+        f"- **Ảnh / Frame video hiện trạng:** {len(project.site_photos)} file",
+        "",
+        "| STT | Tên phòng | Dài (mm) | Rộng (mm) | Cao (mm) | DT (m²) | Tường (mm) | Ghép | Ghi chú |",
+        "|---:|---|---:|---:|---:|---:|---:|---|---|",
+    ]
+    for idx, r in enumerate(project.rooms, start=1):
+        note_cell = r.note.replace("|", "/") if r.note else ""
+        attach_cell = r.attach_dir if idx > 1 else "Gốc"
+        lines.append(
+            f"| {idx} | {r.name} | {r.length_mm:.0f} | {r.width_mm:.0f} | {r.height_mm:.0f} "
+            f"| {r.area_m2:.2f} | {r.wall_mm:.0f} | {attach_cell} | {note_cell} |"
+        )
+    if project.site_photos:
+        lines.append("")
+        lines.append("## Danh sách ảnh hiện trạng (`site_photos/`)")
+        for photo in project.site_photos:
+            lines.append(f"- {photo}")
+    md_path.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
+
+    # Excel-ready CSV (UTF-8 with BOM)
+    with csv_path.open("w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.writer(f)
+        writer.writerow([
+            "STT", "Ten phong", "Dai (mm)", "Rong (mm)", "Cao (mm)",
+            "Dien tich (m2)", "Tuong (mm)", "Huong ghep", "Ghi chu",
+        ])
+        for idx, r in enumerate(project.rooms, start=1):
+            writer.writerow([
+                idx,
+                r.name,
+                round(r.length_mm),
+                round(r.width_mm),
+                round(r.height_mm),
+                r.area_m2,
+                round(r.wall_mm),
+                r.attach_dir if idx > 1 else "START",
+                r.note,
+            ])
+        writer.writerow(["", "TONG CONG", "", "", "", total_area, "", "", f"{len(project.site_photos)} anh hien trang"])
+
+    return md_path, csv_path
+

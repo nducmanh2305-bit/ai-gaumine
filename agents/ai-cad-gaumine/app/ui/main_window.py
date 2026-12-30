@@ -37,10 +37,12 @@ from app.project import (
     check_drawing_against_iso,
     draw_survey_floorplan,
     encode_image_file_b64,
+    export_survey_report,
     import_site_photos,
     import_site_video,
     load_project,
     parse_sketch_rooms,
+    project_dir,
     resolve_projects_dir,
     save_project,
     slugify_name,
@@ -499,13 +501,44 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         else:
             messagebox.showwarning("Chưa dựng được mặt bằng", res.message)
 
+    def on_open_site_photos_dir() -> None:
+        import os
+
+        sync_project_fields()
+        photos_dir = project_dir(current_project.project_name, projects_dir) / "site_photos"
+        if not photos_dir.is_dir():
+            messagebox.showinfo(
+                "Chưa có ảnh hiện trạng",
+                "Dự án chưa có thư mục site_photos/. Hãy bấm 'Ảnh / Video' để nạp ảnh trước.",
+            )
+            return
+        try:
+            if sys.platform == "win32":
+                os.startfile(str(photos_dir))  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["xdg-open", str(photos_dir)])
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Không mở được thư mục ảnh", str(exc))
+
+    def on_export_survey_report_click() -> None:
+        sync_project_fields()
+        if not current_project.rooms:
+            messagebox.showwarning("Chưa có phòng", "Hãy thêm ít nhất 1 phòng trước khi xuất phiếu khảo sát.")
+            return
+        md_p, csv_p = export_survey_report(current_project, projects_dir)
+        msg = f"Đã xuất phiếu khảo sát hiện trạng:\n- Markdown: {md_p}\n- Excel CSV: {csv_p}"
+        append_log(msg)
+        messagebox.showinfo("Đã xuất phiếu khảo sát", msg)
+
     rm_btn_row = ctk.CTkFrame(tab_survey, fg_color="transparent")
     rm_btn_row.pack(fill="x", padx=6, pady=(2, 4))
-    add_room_btn = ctk.CTkButton(rm_btn_row, text="+ Thêm phòng", command=on_add_room, width=108, height=28)
-    add_room_btn.pack(side="left", padx=(0, 4))
-    ctk.CTkButton(rm_btn_row, text="Ảnh / Video", command=on_import_site_photos, width=100, height=28, fg_color="#0f766e").pack(side="left", padx=4)
-    ctk.CTkButton(rm_btn_row, text="Mở", command=on_open_project, width=52, height=28, fg_color="#3b4252").pack(side="right", padx=(2, 0))
-    ctk.CTkButton(rm_btn_row, text="Lưu", command=on_save_project, width=56, height=28, fg_color="#2d6a4f").pack(side="right", padx=2)
+    add_room_btn = ctk.CTkButton(rm_btn_row, text="+ Thêm phòng", command=on_add_room, width=98, height=28)
+    add_room_btn.pack(side="left", padx=(0, 3))
+    ctk.CTkButton(rm_btn_row, text="Ảnh/Video", command=on_import_site_photos, width=76, height=28, fg_color="#0f766e").pack(side="left", padx=2)
+    ctk.CTkButton(rm_btn_row, text="Mở ảnh", command=on_open_site_photos_dir, width=62, height=28, fg_color="#3b4252").pack(side="left", padx=2)
+    ctk.CTkButton(rm_btn_row, text="Xuất KS", command=on_export_survey_report_click, width=64, height=28, fg_color="#2b6cb0").pack(side="left", padx=2)
+    ctk.CTkButton(rm_btn_row, text="Mở", command=on_open_project, width=42, height=28, fg_color="#3b4252").pack(side="right", padx=(2, 0))
+    ctk.CTkButton(rm_btn_row, text="Lưu", command=on_save_project, width=46, height=28, fg_color="#2d6a4f").pack(side="right", padx=2)
 
     s1_act = ctk.CTkFrame(tab_survey, fg_color="transparent")
     s1_act.pack(fill="x", padx=6, pady=(2, 4))

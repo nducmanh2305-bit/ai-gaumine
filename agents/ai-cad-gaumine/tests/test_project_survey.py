@@ -154,6 +154,29 @@ class TestProjectSurvey(unittest.TestCase):
         self.assertEqual(rooms[1].attach_dir, "TOP")
         self.assertEqual(parse_sketch_rooms("không có json"), [])
 
+    def test_export_survey_report(self) -> None:
+        from app.project import export_survey_report
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = ProjectData(
+                project_name="Căn hộ Mẫu",
+                client_name="Anh Nam",
+                rooms=[
+                    RoomMeasurement("Phòng khách", 5000.0, 4000.0, 3000.0, "cửa đi chính"),
+                    RoomMeasurement("Bếp", 3000.0, 2500.0, 2900.0, "hộp kỹ thuật"),
+                ],
+                site_photos=["anh_01.jpg", "anh_02.jpg"],
+            )
+            md_p, csv_p = export_survey_report(proj, Path(tmp))
+            self.assertTrue(md_p.is_file())
+            self.assertTrue(csv_p.is_file())
+            md_txt = md_p.read_text(encoding="utf-8")
+            self.assertIn("27.50 m²", md_txt)
+            self.assertIn("anh_01.jpg", md_txt)
+            csv_txt = csv_p.read_text(encoding="utf-8-sig")
+            self.assertIn("TONG CONG", csv_txt)
+            self.assertIn("27.5", csv_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,9 +8,11 @@ from .sketch_parser import (
     parse_sketch_rooms,
 )
 from .storage import (
+    export_survey_report,
     import_site_photos,
     list_projects,
     load_project,
+    project_dir,
     resolve_projects_dir,
     save_project,
 )
@@ -28,12 +30,14 @@ __all__ = [
     "detect_openings",
     "draw_survey_floorplan",
     "encode_image_file_b64",
+    "export_survey_report",
     "import_site_photos",
     "import_site_video",
     "list_projects",
     "load_project",
     "parse_iso_layers",
     "parse_sketch_rooms",
+    "project_dir",
     "resolve_projects_dir",
     "save_project",
     "slugify_name",
