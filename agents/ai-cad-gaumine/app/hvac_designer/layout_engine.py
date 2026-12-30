@@ -10,7 +10,7 @@ from app.cad_bridge.base import ActionResult, CadAdapter, Point2D
 
 HVAC_LAYERS: tuple[tuple[str, int], ...] = (
     ("ME-AC-INDOOR", 4),
-    ("ME-AC-OUTDOOR", 1),
+    ("ME-AC-OUTDOOR", 3),
     ("ME-AC-PIPE-GAS", 3),
     ("ME-AC-PIPE-DRAIN", 5),
     ("ME-AC-TEXT", 2),

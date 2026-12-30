@@ -488,45 +488,103 @@ class Win32ComCadAdapter(CadAdapter):
             poly.Closed = True
 
             if kind == "outdoor":
-                # Dàn nóng chi tiết: vỏ kép, lá tản nhiệt sau, chân đế, quạt + tâm trục, hộp van & mũi tên xả gió (-Y)
-                blk.AddLine(_to_variant_3d((-hw, hh * 0.72)), _to_variant_3d((hw, hh * 0.72)))
-                blk.AddLine(_to_variant_3d((-hw, hh * 0.56)), _to_variant_3d((hw, hh * 0.56)))
-                # Chân đế cao su 2 bên
-                for sx in (-hw * 0.72, hw * 0.42):
-                    feet = [
-                        (sx, -hh - 28.0),
-                        (sx + hw * 0.30, -hh - 28.0),
-                        (sx + hw * 0.30, -hh),
-                        (sx, -hh),
-                    ]
-                    fp = blk.AddLightWeightPolyline(_to_variant_2d_flat(feet))
-                    fp.Closed = True
-                # Hộp van gas bên phải
-                v_pts = [
-                    (hw * 0.72, -hh * 0.45),
-                    (hw, -hh * 0.45),
-                    (hw, hh * 0.25),
-                    (hw * 0.72, hh * 0.25),
+                # Vỏ cục nóng bo góc màu xanh lá (ACI 3) theo mẫu chuẩn bản vẽ người dùng
+                r_c = min(hw, hh) * 0.14
+                shell = [
+                    (-hw + r_c, -hh),
+                    (hw - r_c, -hh),
+                    (hw, -hh + r_c),
+                    (hw, hh - r_c),
+                    (hw - r_c, hh),
+                    (-hw + r_c, hh),
+                    (-hw, hh - r_c),
+                    (-hw, -hh + r_c),
                 ]
-                vp = blk.AddLightWeightPolyline(_to_variant_2d_flat(v_pts))
-                vp.Closed = True
-                # Quạt tròn + tâm trục + 4 cánh quạt
-                cx, cy = -hw * 0.10, -hh * 0.08
-                r = min(hw * 0.65, hh * 0.56)
-                blk.AddCircle(_to_variant_3d((cx, cy)), r)
-                blk.AddCircle(_to_variant_3d((cx, cy)), r * 0.22)
-                for ang in (35.0, 125.0, 215.0, 305.0):
+                poly.Delete()
+                shell_poly = blk.AddLightWeightPolyline(_to_variant_2d_flat(shell))
+                shell_poly.Closed = True
+                shell_poly.Color = 3  # Green
+
+                # Vách ngăn khoang máy nén màu đỏ (ACI 1)
+                div_x = -hw * 0.42
+                div_pts = [
+                    (div_x - 20.0, -hh),
+                    (div_x, -hh + hh * 0.25),
+                    (div_x, hh),
+                ]
+                div_poly = blk.AddLightWeightPolyline(_to_variant_2d_flat(div_pts))
+                div_poly.Color = 1  # Red
+
+                # 4 chân đế bulong (2 trên, 2 dưới)
+                foot_w, foot_h = 34.0, 22.0
+                for fx in (-hw * 0.68, hw * 0.68):
+                    for fy, sign in ((hh, 1.0), (-hh, -1.0)):
+                        fy2 = fy + sign * foot_h
+                        fpts = [
+                            (fx - foot_w / 2.0, min(fy, fy2)),
+                            (fx + foot_w / 2.0, min(fy, fy2)),
+                            (fx + foot_w / 2.0, max(fy, fy2)),
+                            (fx - foot_w / 2.0, max(fy, fy2)),
+                        ]
+                        fp = blk.AddLightWeightPolyline(_to_variant_2d_flat(fpts))
+                        fp.Closed = True
+                        fp.Color = 7
+                        blk.AddCircle(_to_variant_3d((fx, (fy + fy2) / 2.0)), 6.0).Color = 7
+
+                # Khoang trái: máy nén tròn + tâm chữ thập + 3 tai bắt bulong
+                cx_c, cy_c = -hw * 0.70, hh * 0.08
+                r_comp = min(hw * 0.21, hh * 0.42)
+                blk.AddCircle(_to_variant_3d((cx_c, cy_c)), r_comp).Color = 7
+                blk.AddLine(
+                    _to_variant_3d((cx_c - r_comp * 1.15, cy_c)),
+                    _to_variant_3d((cx_c + r_comp * 1.15, cy_c)),
+                ).Color = 7
+                blk.AddLine(
+                    _to_variant_3d((cx_c, cy_c - r_comp * 1.15)),
+                    _to_variant_3d((cx_c, cy_c + r_comp * 1.15)),
+                ).Color = 7
+                for ang in (30.0, 150.0, 270.0):
                     rad = math.radians(ang)
-                    blk.AddLine(
-                        _to_variant_3d((cx + math.cos(rad) * r * 0.22, cy + math.sin(rad) * r * 0.22)),
-                        _to_variant_3d((cx + math.cos(rad) * r * 0.95, cy + math.sin(rad) * r * 0.95)),
-                    )
-                # Lưới bảo vệ mặt trước & mũi tên xả gió nóng (-Y)
-                blk.AddLine(_to_variant_3d((-hw * 0.68, -hh * 0.85)), _to_variant_3d((hw * 0.48, -hh * 0.85)))
-                blk.AddLine(_to_variant_3d((cx, -hh)), _to_variant_3d((cx, -hh - 170.0)))
-                blk.AddLine(_to_variant_3d((cx - 45.0, -hh - 105.0)), _to_variant_3d((cx, -hh - 170.0)))
-                blk.AddLine(_to_variant_3d((cx + 45.0, -hh - 105.0)), _to_variant_3d((cx, -hh - 170.0)))
-                blk.AddText("DN", _to_variant_3d((-hw + 25.0, hh * 0.15)), 55.0)
+                    tx = cx_c + math.cos(rad) * r_comp * 1.18
+                    ty = cy_c + math.sin(rad) * r_comp * 1.18
+                    blk.AddCircle(_to_variant_3d((tx, ty)), r_comp * 0.14).Color = 7
+
+                # Khoang phải: mô-tơ + 2 cánh quạt đối xứng
+                mx, my = hw * 0.28, -hh * 0.18
+                mw, mh = hw * 0.26, hh * 0.42
+                motor = [
+                    (mx - mw / 2.0, my - mh / 2.0),
+                    (mx + mw / 2.0, my - mh / 2.0),
+                    (mx + mw / 2.0, my + mh / 2.0),
+                    (mx - mw / 2.0, my + mh / 2.0),
+                ]
+                mp = blk.AddLightWeightPolyline(_to_variant_2d_flat(motor))
+                mp.Closed = True
+                mp.Color = 7
+                shaft_y = my + mh / 2.0 + hh * 0.28
+                blk.AddLine(_to_variant_3d((mx, my + mh / 2.0)), _to_variant_3d((mx, shaft_y))).Color = 7
+                for side in (-1.0, 1.0):
+                    bpts = [
+                        (mx + side * 12.0, shaft_y - 12.0),
+                        (mx + side * hw * 0.56, shaft_y - 22.0),
+                        (mx + side * hw * 0.56, shaft_y + 22.0),
+                        (mx + side * 12.0, shaft_y + 12.0),
+                    ]
+                    bp = blk.AddLightWeightPolyline(_to_variant_2d_flat(bpts))
+                    bp.Closed = True
+                    bp.Color = 7
+
+                # Cửa lưới mặt sau / trên
+                grille_pts = [
+                    (-hw * 0.26, hh),
+                    (-hw * 0.18, hh + 24.0),
+                    (hw * 0.72, hh + 24.0),
+                    (hw * 0.80, hh),
+                ]
+                blk.AddLightWeightPolyline(_to_variant_2d_flat(grille_pts)).Color = 7
+
+                # Nhãn công suất gọn bên trong
+                blk.AddText("DN", _to_variant_3d((div_x + 24.0, -hh + 28.0)), 48.0).Color = 7
             else:
                 # Dàn lạnh chi tiết: mặt nạ trước, lưới hồi gió trên, đèn báo, đầu chờ ống & 3 mũi tên thổi (-Y)
                 panel = [
