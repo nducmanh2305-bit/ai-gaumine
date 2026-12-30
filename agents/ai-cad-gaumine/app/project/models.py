@@ -31,6 +31,8 @@ class RoomMeasurement:
     note: str = ""
     wall_mm: float = 110.0
     attach_dir: str = "RIGHT"
+    door_edge: str = "BOTTOM"
+    window_edge: str = "TOP"
 
     @property
     def area_m2(self) -> float:
@@ -44,6 +46,12 @@ class RoomMeasurement:
         attach = str(data.get("attach_dir", "RIGHT")).strip().upper()
         if attach not in ATTACH_DIRS:
             attach = "RIGHT"
+        door_edge = str(data.get("door_edge", "BOTTOM")).strip().upper()
+        if door_edge not in ATTACH_DIRS:
+            door_edge = "BOTTOM"
+        window_edge = str(data.get("window_edge", "TOP")).strip().upper()
+        if window_edge not in ATTACH_DIRS:
+            window_edge = "TOP"
         try:
             wall = float(data.get("wall_mm", 110.0))
         except (TypeError, ValueError):
@@ -58,6 +66,8 @@ class RoomMeasurement:
             note=str(data.get("note", "")).strip(),
             wall_mm=wall,
             attach_dir=attach,
+            door_edge=door_edge,
+            window_edge=window_edge,
         )
 
 

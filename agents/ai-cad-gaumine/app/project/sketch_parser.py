@@ -33,13 +33,14 @@ def build_sketch_prompt() -> str:
         "Trích xuất danh sách từng phòng với kích thước (đổi sang đơn vị mm; nếu ghi 4.5m thì ghi 4500), "
         "chiều cao trần (mặc định 3000 nếu không ghi), độ dày tường (110 hoặc 220 mm), "
         "hướng ghép phòng tiếp theo so với phòng trước (RIGHT / LEFT / TOP / BOTTOM), "
+        "cạnh đặt cửa đi/cửa sổ (door_edge, window_edge: TOP / BOTTOM / LEFT / RIGHT), "
         "và ghi chú cửa đi, cửa sổ, cột, hộp kỹ thuật nếu thấy.\n"
         "Trong trường 'reasoning', BẮT BUỘC trả về đúng 1 khối JSON:\n"
         "```json\n"
         "{\n"
         '  "rooms": [\n'
-        '    {"name": "Phòng khách", "length_mm": 5000, "width_mm": 4000, "height_mm": 3000, "wall_mm": 110, "attach_dir": "RIGHT", "note": "cửa đi chính, cửa sổ"},\n'
-        '    {"name": "PN Master", "length_mm": 4000, "width_mm": 3500, "height_mm": 3000, "wall_mm": 110, "attach_dir": "RIGHT", "note": "cửa đi, hộp kỹ thuật"}\n'
+        '    {"name": "Phòng khách", "length_mm": 5000, "width_mm": 4000, "height_mm": 3000, "wall_mm": 110, "attach_dir": "RIGHT", "door_edge": "BOTTOM", "window_edge": "TOP", "note": "cửa đi chính, cửa sổ"},\n'
+        '    {"name": "PN Master", "length_mm": 4000, "width_mm": 3500, "height_mm": 3000, "wall_mm": 110, "attach_dir": "RIGHT", "door_edge": "LEFT", "window_edge": "TOP", "note": "cửa đi, hộp kỹ thuật"}\n'
         "  ]\n"
         "}\n"
         "```"
@@ -93,6 +94,12 @@ def parse_sketch_rooms(raw_text: str) -> list[RoomMeasurement]:
             attach = str(item.get("attach_dir", "RIGHT")).strip().upper()
             if attach not in ATTACH_DIRS:
                 attach = "RIGHT"
+            door_edge = str(item.get("door_edge", "BOTTOM")).strip().upper()
+            if door_edge not in ATTACH_DIRS:
+                door_edge = "BOTTOM"
+            window_edge = str(item.get("window_edge", "TOP")).strip().upper()
+            if window_edge not in ATTACH_DIRS:
+                window_edge = "TOP"
             rooms.append(
                 RoomMeasurement(
                     name=name,
@@ -102,6 +109,8 @@ def parse_sketch_rooms(raw_text: str) -> list[RoomMeasurement]:
                     note=str(item.get("note", "")).strip(),
                     wall_mm=wall_mm,
                     attach_dir=attach,
+                    door_edge=door_edge,
+                    window_edge=window_edge,
                 )
             )
         if rooms:

@@ -110,27 +110,48 @@ def draw_survey_floorplan(
         # Schematic openings/shaft symbols inferred from Vietnamese room note
         openings = detect_openings(room.note)
         if "door" in openings:
-            d_w = min(900.0, length * 0.35)
-            dx0 = cur_x + min(300.0, length * 0.1)
-            dy0 = cur_y
-            # Door leaf + simplified 90-degree swing arc
-            cad.add_line((dx0, dy0), (dx0, dy0 + d_w), layer="KT-HT-CUA")
+            edge = (room.door_edge or "BOTTOM").upper()
+            d_w = min(900.0, (width if edge in ("LEFT", "RIGHT") else length) * 0.35)
+            if edge == "TOP":
+                hx, hy = cur_x + min(300.0, length * 0.1), cur_y + width
+                cad.add_line((hx, hy), (hx, hy - d_w), layer="KT-HT-CUA")
+                angles = (0.0, -22.5, -45.0, -67.5, -90.0)
+            elif edge == "LEFT":
+                hx, hy = cur_x, cur_y + min(300.0, width * 0.1)
+                cad.add_line((hx, hy), (hx + d_w, hy), layer="KT-HT-CUA")
+                angles = (0.0, 22.5, 45.0, 67.5, 90.0)
+            elif edge == "RIGHT":
+                hx, hy = cur_x + length, cur_y + min(300.0, width * 0.1)
+                cad.add_line((hx, hy), (hx - d_w, hy), layer="KT-HT-CUA")
+                angles = (90.0, 112.5, 135.0, 157.5, 180.0)
+            else:  # BOTTOM
+                hx, hy = cur_x + min(300.0, length * 0.1), cur_y
+                cad.add_line((hx, hy), (hx, hy + d_w), layer="KT-HT-CUA")
+                angles = (0.0, 22.5, 45.0, 67.5, 90.0)
             arc_pts = [
                 (
-                    round(dx0 + d_w * math.cos(math.radians(deg)), 1),
-                    round(dy0 + d_w * math.sin(math.radians(deg)), 1),
+                    round(hx + d_w * math.cos(math.radians(deg)), 1),
+                    round(hy + d_w * math.sin(math.radians(deg)), 1),
                 )
-                for deg in (0.0, 22.5, 45.0, 67.5, 90.0)
+                for deg in angles
             ]
             cad.add_polyline(arc_pts, closed=False, layer="KT-HT-CUA")
             symbol_count += 1
 
         if "window" in openings:
-            w_len = min(1400.0, length * 0.45)
-            wx0 = cur_x + (length - w_len) / 2.0
-            wy = cur_y + width + wall / 2.0
-            cad.add_line((wx0, wy - 25.0), (wx0 + w_len, wy - 25.0), layer="KT-HT-CUA")
-            cad.add_line((wx0, wy + 25.0), (wx0 + w_len, wy + 25.0), layer="KT-HT-CUA")
+            edge = (room.window_edge or "TOP").upper()
+            if edge in ("LEFT", "RIGHT"):
+                w_len = min(1400.0, width * 0.45)
+                wy0 = cur_y + (width - w_len) / 2.0
+                wx = (cur_x - wall / 2.0) if edge == "LEFT" else (cur_x + length + wall / 2.0)
+                cad.add_line((wx - 25.0, wy0), (wx - 25.0, wy0 + w_len), layer="KT-HT-CUA")
+                cad.add_line((wx + 25.0, wy0), (wx + 25.0, wy0 + w_len), layer="KT-HT-CUA")
+            else:
+                w_len = min(1400.0, length * 0.45)
+                wx0 = cur_x + (length - w_len) / 2.0
+                wy = (cur_y - wall / 2.0) if edge == "BOTTOM" else (cur_y + width + wall / 2.0)
+                cad.add_line((wx0, wy - 25.0), (wx0 + w_len, wy - 25.0), layer="KT-HT-CUA")
+                cad.add_line((wx0, wy + 25.0), (wx0 + w_len, wy + 25.0), layer="KT-HT-CUA")
             symbol_count += 1
 
         if "shaft" in openings:

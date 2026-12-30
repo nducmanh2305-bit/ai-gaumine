@@ -177,6 +177,36 @@ class TestProjectSurvey(unittest.TestCase):
             self.assertIn("TONG CONG", csv_txt)
             self.assertIn("27.5", csv_txt)
 
+    def test_door_and_window_edge_placement(self) -> None:
+        from app.project import parse_sketch_rooms
+
+        cad = MockCadAdapter()
+        cad.connect()
+        room = RoomMeasurement(
+            "PN",
+            4000.0,
+            3000.0,
+            3000.0,
+            note="cửa đi, cửa sổ",
+            wall_mm=100.0,
+            door_edge="LEFT",
+            window_edge="RIGHT",
+        )
+        res = draw_survey_floorplan(cad, [room], origin=(0.0, 0.0))
+        self.assertTrue(res.ok)
+        self.assertEqual(res.data["symbol_count"], 2)
+
+        # Door hinge sits at x=0 (LEFT edge), window center sits around x=4050 (RIGHT wall)
+        cua_lines = [e for e in cad._entities if e.kind == "Line" and e.layer == "KT-HT-CUA"]
+        self.assertTrue(any(e.payload["start"][0] == 0.0 for e in cua_lines))
+        self.assertTrue(any(e.payload["start"][0] > 4000.0 for e in cua_lines))
+
+        parsed = parse_sketch_rooms(
+            '```json\n{"rooms":[{"name":"Bếp","length_mm":3000,"width_mm":2500,"door_edge":"TOP","window_edge":"LEFT"}]}\n```'
+        )
+        self.assertEqual(parsed[0].door_edge, "TOP")
+        self.assertEqual(parsed[0].window_edge, "LEFT")
+
 
 if __name__ == "__main__":
     unittest.main()

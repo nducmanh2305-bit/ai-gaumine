@@ -220,13 +220,19 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
 
     rm_opts_row = ctk.CTkFrame(tab_survey, fg_color="transparent")
     rm_opts_row.pack(fill="x", padx=6, pady=(2, 2))
-    ctk.CTkLabel(rm_opts_row, text="Tường:", width=44, anchor="w").pack(side="left")
+    ctk.CTkLabel(rm_opts_row, text="Tường:", width=40, anchor="w").pack(side="left")
     wall_var = tk.StringVar(value="110")
-    ctk.CTkOptionMenu(rm_opts_row, variable=wall_var, values=["110", "220"], width=68, height=26).pack(side="left", padx=(0, 8))
-    ctk.CTkLabel(rm_opts_row, text="Ghép:", width=38, anchor="w").pack(side="left")
+    ctk.CTkOptionMenu(rm_opts_row, variable=wall_var, values=["110", "220"], width=58, height=26).pack(side="left", padx=(0, 4))
+    ctk.CTkLabel(rm_opts_row, text="Ghép:", width=34, anchor="w").pack(side="left")
     attach_map = {"Phải": "RIGHT", "Trái": "LEFT", "Trên": "TOP", "Dưới": "BOTTOM"}
     attach_var = tk.StringVar(value="Phải")
-    ctk.CTkOptionMenu(rm_opts_row, variable=attach_var, values=list(attach_map.keys()), width=74, height=26).pack(side="left", padx=(0, 8))
+    ctk.CTkOptionMenu(rm_opts_row, variable=attach_var, values=list(attach_map.keys()), width=60, height=26).pack(side="left", padx=(0, 4))
+    ctk.CTkLabel(rm_opts_row, text="Cửa:", width=28, anchor="w").pack(side="left")
+    door_edge_var = tk.StringVar(value="Dưới")
+    ctk.CTkOptionMenu(rm_opts_row, variable=door_edge_var, values=list(attach_map.keys()), width=58, height=26).pack(side="left", padx=(0, 4))
+    ctk.CTkLabel(rm_opts_row, text="Sổ:", width=22, anchor="w").pack(side="left")
+    window_edge_var = tk.StringVar(value="Trên")
+    ctk.CTkOptionMenu(rm_opts_row, variable=window_edge_var, values=list(attach_map.keys()), width=58, height=26).pack(side="left", padx=(0, 4))
 
     def on_read_sketch() -> None:
         from tkinter import filedialog
@@ -264,9 +270,29 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                     append_log(msg)
                     messagebox.showwarning("Chưa đọc được phác thảo", msg)
                     return
-                current_project.rooms.extend(parsed)
+                if current_project.rooms:
+                    choice = messagebox.askyesnocancel(
+                        "Thay thế hay Cộng thêm?",
+                        f"AI đọc được {len(parsed)} phòng mới (đang có {len(current_project.rooms)} phòng).\n\n"
+                        "• Chọn YES = Thay thế toàn bộ danh sách cũ\n"
+                        "• Chọn NO = Cộng thêm vào cuối danh sách\n"
+                        "• Chọn Cancel = Hủy bỏ",
+                    )
+                    if choice is None:
+                        append_log("Đã hủy nhập phòng từ ảnh phác thảo.")
+                        return
+                    if choice:
+                        current_project.rooms = parsed
+                        action_lbl = "Thay thế bằng"
+                    else:
+                        current_project.rooms.extend(parsed)
+                        action_lbl = "Cộng thêm"
+                else:
+                    current_project.rooms.extend(parsed)
+                    action_lbl = "Đã đọc"
+                _reset_room_form()
                 refresh_rooms_box()
-                append_log(f"Đã đọc {len(parsed)} phòng từ ảnh phác thảo — bạn rà lại số đo rồi bấm 'Dựng mặt bằng hiện trạng CAD'.")
+                append_log(f"{action_lbl} {len(parsed)} phòng từ ảnh phác thảo — bạn rà lại số đo rồi bấm 'Dựng mặt bằng hiện trạng CAD'.")
 
             root.after(0, finish)
 
@@ -277,10 +303,11 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         text="Đọc phác thảo",
         command=on_read_sketch,
         height=26,
+        width=92,
         fg_color="#2b6cb0",
         hover_color="#1d4e89",
     )
-    sketch_btn.pack(side="right", fill="x", expand=True)
+    sketch_btn.pack(side="right")
 
     rooms_box = ctk.CTkTextbox(tab_survey, height=84)
     rooms_box.pack(fill="x", padx=6, pady=(4, 2))
@@ -366,6 +393,8 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
             note=rm_note_e.get().strip(),
             wall_mm=float(wall_var.get() or 110.0),
             attach_dir=attach_map.get(attach_var.get(), "RIGHT"),
+            door_edge=attach_map.get(door_edge_var.get(), "BOTTOM"),
+            window_edge=attach_map.get(window_edge_var.get(), "TOP"),
         )
         if edit_i is not None and 0 <= edit_i < len(current_project.rooms):
             current_project.rooms[edit_i] = room_obj
@@ -394,6 +423,8 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         wall_var.set("220" if r.wall_mm >= 180 else "110")
         inv_attach = {v: k for k, v in attach_map.items()}
         attach_var.set(inv_attach.get(r.attach_dir, "Phải"))
+        door_edge_var.set(inv_attach.get(r.door_edge, "Dưới"))
+        window_edge_var.set(inv_attach.get(r.window_edge, "Trên"))
         editing_room_idx["i"] = idx
         add_room_btn.configure(text="Lưu sửa", fg_color="#d97706")
 
