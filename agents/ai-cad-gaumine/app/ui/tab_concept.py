@@ -127,6 +127,7 @@ def build_concept_tab(parent: Any, ctx: UiContext) -> None:
     swatch_btn.pack(side="left", padx=(0, 4))
 
     history_var = tk.StringVar(value="(Chưa có bản)")
+    ctx.history_var = history_var
     ctx.history_map.clear()
     history_list: list[ConceptPackage] = []
 

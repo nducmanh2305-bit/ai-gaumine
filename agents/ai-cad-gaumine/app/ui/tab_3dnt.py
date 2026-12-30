@@ -29,6 +29,7 @@ from .context import UiContext
 def build_3dnt_tab(parent: Any, ctx: UiContext) -> None:
     # ---- TAB 3: VẼ 3DNT (KHO RIÊNG THEO TỪNG DỰ ÁN: PDF 3DNT / SKETCHUP / ẢNH) ----
     approved_banner_var = tk.StringVar(value="Chưa chốt Concept Base (có thể chốt ở tab 2. Concept)")
+    ctx.approved_banner_var = approved_banner_var
     ctx.ctk.CTkLabel(
         parent, textvariable=ctx.approved_banner_var, anchor="w", text_color="#9ec5fe"
     ).pack(fill="x", padx=6, pady=(4, 0))
