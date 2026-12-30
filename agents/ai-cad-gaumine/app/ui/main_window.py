@@ -20,6 +20,7 @@ from app.config import (
     save_local_settings,
 )
 from app.screen_context import capture_primary_screen, save_capture_to_dir
+from app.screen_context.suggestion_card import render_suggestion_preview
 from app.updater import install_autocad_bundle, launch_autocad, update_from_github
 
 
@@ -523,6 +524,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
             if not cap.ok:
                 append_log(cap.message)
                 return
+            latest_screenshot_b64["data"] = cap.image_base64
             adv_btn.configure(state="disabled", text="AI đang xem mặt bằng...")
             append_log("Đang gửi ảnh mặt bằng để AI đề xuất vị trí lắp đặt điều hòa...")
             cur_state = cad.get_drawing_state()
@@ -887,9 +889,75 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     run_btn.pack(fill="x", padx=12, pady=6)
 
     # --- Execution Log ---
-    ctk.CTkLabel(root, text="Nhật ký thực thi:", anchor="w").pack(
-        fill="x", padx=12, pady=(6, 2)
+    log_header = ctk.CTkFrame(root, fg_color="transparent")
+    log_header.pack(fill="x", padx=12, pady=(6, 2))
+    ctk.CTkLabel(log_header, text="Nhật ký thực thi:", anchor="w").pack(
+        side="left", fill="x", expand=True
     )
+
+    def on_generate_suggestion_image() -> None:
+        from PIL import Image  # type: ignore[import-untyped]
+
+        text = log_box.get("1.0", "end").strip()
+        try:
+            out_dir = config.resolve_export_dir()
+            out_path = out_dir / "AI_GAUMINE_GOI_Y_VI_TRI.png"
+            render_suggestion_preview(
+                log_text=text,
+                output_path=out_path,
+                screenshot_b64=latest_screenshot_b64.get("data"),
+            )
+            append_log(f"Đã tạo ảnh gợi ý vị trí:\n- {out_path}")
+
+            preview = ctk.CTkToplevel(root)
+            preview.title("Ảnh gợi ý vị trí — AI CAD Gaumine")
+            preview.geometry("820x640")
+            preview.attributes("-topmost", True)
+
+            pil_img = Image.open(out_path)
+            max_w, max_h = 780, 540
+            scale = min(max_w / pil_img.width, max_h / pil_img.height, 1.0)
+            disp_size = (max(1, int(pil_img.width * scale)), max(1, int(pil_img.height * scale)))
+            ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=disp_size)
+            img_label = ctk.CTkLabel(preview, image=ctk_img, text="")
+            img_label.image = ctk_img  # type: ignore[attr-defined]
+            img_label.pack(padx=14, pady=(12, 8), expand=True)
+
+            btn_row = ctk.CTkFrame(preview, fg_color="transparent")
+            btn_row.pack(fill="x", padx=14, pady=(0, 12))
+
+            def open_file() -> None:
+                import os
+
+                if sys.platform == "win32":
+                    os.startfile(str(out_path))  # type: ignore[attr-defined]
+                else:
+                    subprocess.Popen(["xdg-open", str(out_path)])
+
+            ctk.CTkButton(btn_row, text="Mở file ảnh", command=open_file, width=120).pack(
+                side="left", padx=(0, 8)
+            )
+            ctk.CTkLabel(btn_row, text=str(out_path), anchor="w").pack(
+                side="left", fill="x", expand=True
+            )
+            ctk.CTkButton(
+                btn_row, text="Đóng", command=preview.destroy, width=80, fg_color="#3b4252"
+            ).pack(side="right")
+        except Exception as exc:  # noqa: BLE001
+            err_msg = f"Không tạo được ảnh gợi ý: {exc}"
+            append_log(err_msg)
+            messagebox.showerror("Lỗi tạo ảnh", err_msg)
+
+    ctk.CTkButton(
+        log_header,
+        text="Tạo ảnh gợi ý",
+        command=on_generate_suggestion_image,
+        width=112,
+        height=26,
+        fg_color="#0f766e",
+        hover_color="#115e59",
+    ).pack(side="right")
+
     log_box = ctk.CTkTextbox(root)
     log_box.pack(fill="both", expand=True, padx=12, pady=(4, 12))
 
