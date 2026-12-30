@@ -48,6 +48,8 @@ def build_detail_tab(parent: Any, ctx: UiContext) -> None:
             ctx.status_var.set(
                 f"Đã nối: {state.drawing_name} | Layer: {state.active_layer} | Chọn: {state.selection_count}"
             )
+            if ctx.status_dot is not None:
+                ctx.status_dot.configure(text_color="#22c55e")
             connect_btn.configure(text="Làm mới CAD")
             disconnect_btn.configure(state="normal")
             docs = ctx.cad.list_open_documents() or [state.drawing_name]
@@ -55,6 +57,8 @@ def build_detail_tab(parent: Any, ctx: UiContext) -> None:
             doc_var.set(state.drawing_name)
         else:
             ctx.status_var.set("Chưa kết nối AutoCAD")
+            if ctx.status_dot is not None:
+                ctx.status_dot.configure(text_color="#f59e0b")
             connect_btn.configure(text="Kết nối AutoCAD đang mở")
             disconnect_btn.configure(state="disabled")
             doc_menu.configure(values=["(Chưa có tab)"], state="disabled")

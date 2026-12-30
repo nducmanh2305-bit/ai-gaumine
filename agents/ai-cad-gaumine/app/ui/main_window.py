@@ -35,28 +35,34 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
 
     root = ctk.CTk()
     root.title(f"{config.app_name} v{config.version}")
-    root.geometry("520x770")
-    root.minsize(480, 690)
+    root.geometry("540x780")
+    root.minsize(500, 700)
+    root.configure(fg_color="#0f172a")
     root.attributes("-topmost", config.always_on_top)
 
     # --- Row 1: Top Status Bar ---
-    top_frame = ctk.CTkFrame(root)
-    top_frame.pack(fill="x", padx=12, pady=(12, 4))
+    top_frame = ctk.CTkFrame(root, fg_color="#1e293b", corner_radius=10, border_width=1, border_color="#334155")
+    top_frame.pack(fill="x", padx=12, pady=(10, 4))
+
+    status_dot = ctk.CTkLabel(
+        top_frame, text="●", width=16, text_color="#f59e0b", font=("", 14, "bold")
+    )
+    status_dot.pack(side="left", padx=(10, 2), pady=6)
 
     status_var = tk.StringVar(value="Chưa kết nối AutoCAD")
     status_label = ctk.CTkLabel(
-        top_frame, textvariable=status_var, anchor="w", font=("", 12, "bold")
+        top_frame, textvariable=status_var, anchor="w", font=("", 12, "bold"), text_color="#e2e8f0"
     )
-    status_label.pack(side="left", padx=10, pady=7, expand=True, fill="x")
+    status_label.pack(side="left", padx=(2, 8), pady=6, expand=True, fill="x")
 
     def toggle_topmost() -> None:
         root.attributes("-topmost", bool(topmost_var.get()))
 
     topmost_var = tk.BooleanVar(value=config.always_on_top)
     topmost_sw = ctk.CTkSwitch(
-        top_frame, text="Ghim", variable=topmost_var, command=toggle_topmost, width=60
+        top_frame, text="Ghim", variable=topmost_var, command=toggle_topmost, width=56
     )
-    topmost_sw.pack(side="right", padx=(4, 10), pady=7)
+    topmost_sw.pack(side="right", padx=(4, 10), pady=6)
 
     # --- Row 2: System Action Bar (3 equal columns, never clips) ---
     sys_frame = ctk.CTkFrame(root, fg_color="transparent")
@@ -74,9 +80,10 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         sys_frame,
         text="Mở AutoCAD",
         command=on_open_cad,
-        height=32,
-        fg_color="#1d4e89",
-        hover_color="#163b66",
+        height=30,
+        corner_radius=8,
+        fg_color="#2563eb",
+        hover_color="#1d4ed8",
     )
     open_cad_btn.grid(row=0, column=0, sticky="ew", padx=(0, 4))
 
@@ -103,9 +110,10 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         sys_frame,
         text="Cài Plugin",
         command=on_install_plugin,
-        height=32,
-        fg_color="#2d6a4f",
-        hover_color="#1b4332",
+        height=30,
+        corner_radius=8,
+        fg_color="#0f766e",
+        hover_color="#115e59",
     )
     plugin_btn.grid(row=0, column=1, sticky="ew", padx=4)
 
@@ -137,9 +145,10 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         sys_frame,
         text="Cập nhật",
         command=on_update_app,
-        height=32,
-        fg_color="#3b4252",
-        hover_color="#4c566a",
+        height=30,
+        corner_radius=8,
+        fg_color="#334155",
+        hover_color="#475569",
     )
     update_btn.grid(row=0, column=2, sticky="ew", padx=(4, 0))
 
@@ -147,7 +156,19 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     current_project = ProjectData(project_name="Du an moi")
     projects_dir = resolve_projects_dir(config)
 
-    workflow_tabs = ctk.CTkTabview(root, height=340)
+    workflow_tabs = ctk.CTkTabview(
+        root,
+        height=344,
+        corner_radius=10,
+        fg_color="#1e293b",
+        border_width=1,
+        border_color="#334155",
+        segmented_button_fg_color="#0f172a",
+        segmented_button_selected_color="#2563eb",
+        segmented_button_selected_hover_color="#1d4ed8",
+        segmented_button_unselected_color="#1e293b",
+        segmented_button_unselected_hover_color="#334155",
+    )
     workflow_tabs.pack(fill="x", padx=12, pady=(4, 2))
     tab_survey = workflow_tabs.add("1. Hiện trạng")
     tab_concept = workflow_tabs.add("2. Concept")
@@ -164,6 +185,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         executor=executor,
         status_var=status_var,
         workflow_tabs=workflow_tabs,
+        status_dot=status_dot,
         current_project=current_project,
         projects_dir=projects_dir,
         company_iso_dir=company_iso_dir,
@@ -289,15 +311,33 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
 
     ctk.CTkButton(
         log_header,
+        text="Xóa log",
+        command=lambda: log_box.delete("1.0", "end"),
+        width=66,
+        height=26,
+        corner_radius=6,
+        fg_color="#334155",
+        hover_color="#475569",
+    ).pack(side="right", padx=(0, 6))
+    ctk.CTkButton(
+        log_header,
         text="Tạo ảnh gợi ý",
         command=on_generate_suggestion_image,
         width=112,
         height=26,
+        corner_radius=6,
         fg_color="#0f766e",
         hover_color="#115e59",
     ).pack(side="right")
 
-    log_box = ctk.CTkTextbox(root)
+    log_box = ctk.CTkTextbox(
+        root,
+        fg_color="#0b1120",
+        border_width=1,
+        border_color="#1e293b",
+        corner_radius=8,
+        text_color="#cbd5e1",
+    )
     log_box.pack(fill="both", expand=True, padx=12, pady=(4, 12))
 
     def append_log(msg: str) -> None:

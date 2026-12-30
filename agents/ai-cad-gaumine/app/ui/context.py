@@ -28,6 +28,7 @@ class UiContext:
     current_project: ProjectData
     projects_dir: Path
     company_iso_dir: Path
+    status_dot: Any = None
     latest_screenshot_b64: dict[str, str | None] = field(default_factory=lambda: {"data": None})
     latest_hvac_overlay: dict[str, list[dict]] = field(default_factory=lambda: {"units": []})
     latest_concept_pkg: dict[str, ConceptPackage | None] = field(default_factory=lambda: {"pkg": None})
