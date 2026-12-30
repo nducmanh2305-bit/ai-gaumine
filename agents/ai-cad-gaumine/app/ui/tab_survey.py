@@ -11,9 +11,11 @@ from tkinter import messagebox
 from typing import Any
 
 from app.project import (
+    PlotInfo,
     ProjectData,
     RoomMeasurement,
     VIDEO_EXTENSIONS,
+    build_land_title_prompt,
     build_sketch_prompt,
     draw_survey_floorplan,
     encode_image_file_b64,
@@ -22,6 +24,7 @@ from app.project import (
     import_site_video,
     list_projects,
     load_project,
+    parse_land_title,
     parse_sketch_rooms,
     project_dir,
     save_project,
@@ -39,6 +42,97 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
     proj_name_entry.pack(side="left", fill="x", expand=True, padx=(0, 4))
     client_entry = ctx.ctk.CTkEntry(p_row, placeholder_text="Khách hàng", width=150)
     client_entry.pack(side="right")
+
+    plot_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
+    plot_row.pack(fill="x", padx=6, pady=(2, 2))
+    ctx.ctk.CTkLabel(plot_row, text="Đất:", width=28, anchor="w").pack(side="left")
+    plot_len_e = ctx.ctk.CTkEntry(plot_row, placeholder_text="Dài mm", width=72, height=26)
+    plot_len_e.pack(side="left", padx=2)
+    plot_wid_e = ctx.ctk.CTkEntry(plot_row, placeholder_text="Rộng mm", width=72, height=26)
+    plot_wid_e.pack(side="left", padx=2)
+    plot_xd_e = ctx.ctk.CTkEntry(plot_row, placeholder_text="XD m²", width=56, height=26)
+    plot_xd_e.pack(side="left", padx=2)
+    plot_floors_e = ctx.ctk.CTkEntry(plot_row, placeholder_text="Tầng", width=44, height=26)
+    plot_floors_e.insert(0, "1")
+    plot_floors_e.pack(side="left", padx=2)
+
+    def _populate_plot_entries(p: PlotInfo) -> None:
+        plot_len_e.delete(0, "end")
+        if p.length_mm > 0:
+            plot_len_e.insert(0, f"{p.length_mm:g}")
+        plot_wid_e.delete(0, "end")
+        if p.width_mm > 0:
+            plot_wid_e.insert(0, f"{p.width_mm:g}")
+        plot_xd_e.delete(0, "end")
+        if p.target_build_m2 > 0:
+            plot_xd_e.insert(0, f"{p.target_build_m2:g}")
+        plot_floors_e.delete(0, "end")
+        plot_floors_e.insert(0, str(max(1, p.floors)))
+
+    def on_read_land_title() -> None:
+        from tkinter import filedialog
+
+        path = filedialog.askopenfilename(
+            title="Chọn ảnh chụp Sổ đỏ / Giấy chứng nhận QSDĐ",
+            filetypes=[("Ảnh Sổ đỏ", "*.jpg *.jpeg *.png *.webp *.bmp"), ("Tất cả file", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            img_b64 = encode_image_file_b64(path)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Lỗi đọc ảnh", f"Không mở được ảnh Sổ đỏ: {exc}")
+            return
+        land_btn.configure(state="disabled", text="Đang đọc...")
+        ctx.append_log(f"Đang gửi ảnh Sổ đỏ '{Path(path).name}' để AI đọc kích thước khu đất...")
+        cur_state = ctx.cad.get_drawing_state() if ctx.cad.is_connected() else None
+
+        def worker() -> None:
+            plan = ctx.executor.plan(
+                build_land_title_prompt(),
+                screenshot_b64=img_b64,
+                drawing_state=cur_state,
+            )
+
+            def finish() -> None:
+                land_btn.configure(state="normal", text="Đọc Sổ đỏ")
+                parsed = parse_land_title(plan.reasoning)
+                if parsed is None:
+                    msg = (
+                        "AI chưa trích được kích thước thửa đất từ ảnh Sổ đỏ. "
+                        "Hãy kiểm tra Cài đặt AI (model có hỗ trợ ảnh) hoặc nhập Dài/Rộng đất thủ công."
+                    )
+                    ctx.append_log(msg)
+                    messagebox.showwarning("Chưa đọc được Sổ đỏ", msg)
+                    return
+                if ctx.current_project.plot.target_build_m2 > 0 and parsed.target_build_m2 <= 0:
+                    parsed.target_build_m2 = ctx.current_project.plot.target_build_m2
+                ctx.current_project.plot = parsed
+                _populate_plot_entries(parsed)
+                refresh_rooms_box()
+                info_msg = (
+                    f"Đã đọc Sổ đỏ: {parsed.length_mm / 1000.0:.2f}m × {parsed.width_mm / 1000.0:.2f}m "
+                    f"= {parsed.area_m2:.1f} m²."
+                )
+                if parsed.note:
+                    info_msg += f" ({parsed.note})"
+                ctx.append_log(info_msg)
+                messagebox.showinfo("Đã đọc Sổ đỏ", info_msg + "\n\nBạn kiểm tra lại số đo trước khi dựng CAD nhé!")
+
+            ctx.root.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    land_btn = ctx.ctk.CTkButton(
+        plot_row,
+        text="Đọc Sổ đỏ",
+        command=on_read_land_title,
+        height=26,
+        width=82,
+        fg_color="#8b2635",
+        hover_color="#a83244",
+    )
+    land_btn.pack(side="right")
 
     rm_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
     rm_row.pack(fill="x", padx=6, pady=(4, 2))
@@ -90,7 +184,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
             return
         sketch_btn.configure(state="disabled", text="Đang đọc...")
         ctx.append_log(f"Đang gửi ảnh phác thảo '{Path(path).name}' để AI đọc số đo phòng...")
-        cur_state = ctx.cad.get_drawing_state()
+        cur_state = ctx.cad.get_drawing_state() if ctx.cad.is_connected() else None
 
         def worker() -> None:
             plan = ctx.executor.plan(
@@ -190,10 +284,36 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
             ctx.current_project.project_name = p_name
         ctx.current_project.client_name = client_entry.get().strip()
 
+        def _fnum(raw: str) -> float:
+            try:
+                v = float(raw.strip())
+            except ValueError:
+                return 0.0
+            return v if v > 0 else 0.0
+
+        def _fint(raw: str) -> int:
+            try:
+                return max(1, int(raw.strip()))
+            except ValueError:
+                return 1
+
+        ctx.current_project.plot.length_mm = _fnum(plot_len_e.get())
+        ctx.current_project.plot.width_mm = _fnum(plot_wid_e.get())
+        ctx.current_project.plot.target_build_m2 = _fnum(plot_xd_e.get())
+        ctx.current_project.plot.floors = _fint(plot_floors_e.get())
+
     def refresh_rooms_box() -> None:
         rooms_box.delete("1.0", "end")
+        p = ctx.current_project.plot
+        if p.is_set:
+            p_line = f"[ĐẤT] {p.length_mm / 1000.0:.2f}×{p.width_mm / 1000.0:.2f}m = {p.area_m2:.1f} m²"
+            if p.target_build_m2 > 0:
+                p_line += f" | XD: {p.target_build_m2:.1f}m² ({p.coverage_pct:.1f}%) | Sân: {p.yard_m2:.1f}m²"
+            if p.floors > 1:
+                p_line += f" | {p.floors} tầng"
+            rooms_box.insert("end", p_line + "\n")
         if not ctx.current_project.rooms:
-            rooms_box.insert("end", "(Chưa có phòng nào. Nhập thông số hoặc bấm 'Đọc phác thảo'.)\n")
+            rooms_box.insert("end", "(Chưa có phòng nào. Nhập thông số, bấm 'Đọc Sổ đỏ' hoặc 'Đọc phác thảo'.)\n")
             room_pick_menu.configure(values=["(Chưa có phòng)"], state="disabled")
             room_pick_var.set("(Chưa có phòng)")
             anchor_menu.configure(values=["(Trước)"])
@@ -377,10 +497,12 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         ctx.current_project.rooms = loaded.rooms
         ctx.current_project.site_photos = loaded.site_photos
         ctx.current_project.concept_notes = loaded.concept_notes
+        ctx.current_project.plot = loaded.plot
         proj_name_entry.delete(0, "end")
         proj_name_entry.insert(0, loaded.project_name)
         client_entry.delete(0, "end")
         client_entry.insert(0, loaded.client_name)
+        _populate_plot_entries(loaded.plot)
         ctx.concept_note_box.delete("1.0", "end")
         if loaded.concept_notes:
             ctx.concept_note_box.insert("1.0", loaded.concept_notes)
@@ -451,6 +573,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
             ctx.current_project.rooms,
             project_name=ctx.current_project.project_name,
             client_name=ctx.current_project.client_name,
+            plot=ctx.current_project.plot,
         )
         ctx.append_log(res.message)
         if res.ok:

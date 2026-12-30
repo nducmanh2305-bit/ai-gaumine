@@ -11,7 +11,7 @@ from typing import Any
 
 from PIL import Image
 
-from .models import ATTACH_DIRS, RoomMeasurement
+from .models import ATTACH_DIRS, PlotInfo, RoomMeasurement
 
 
 def encode_image_file_b64(image_path: Path | str, max_width: int = 1600) -> str:
@@ -117,3 +117,77 @@ def parse_sketch_rooms(raw_text: str) -> list[RoomMeasurement]:
         if rooms:
             return rooms
     return []
+
+
+def build_land_title_prompt() -> str:
+    """Build a crisp Vietnamese prompt to extract rectangular plot dimensions from a Sổ đỏ photo."""
+    return (
+        "Hãy đọc kỹ ảnh chụp SỔ ĐỎ / GIẤY CHỨNG NHẬN QSDĐ này (KHÔNG chạy tool CAD, để actions=[]). "
+        "Trích xuất kích thước thửa đất (nếu ghi mét như 5.0m x 20.0m thì đổi sang mm hoặc giữ mét để app tự đổi), "
+        "diện tích đất ghi trên sổ (area_m2), hướng/cạnh mặt tiền giáp đường (frontage_edge: BOTTOM / TOP / LEFT / RIGHT), "
+        "và ghi chú quan trọng (hướng Bắc, ngõ/đường rộng mấy mét, số thửa/tờ bản đồ nếu thấy).\n"
+        "Nếu không thấy đủ 2 cạnh nhưng biết diện tích, trả 0 cho cạnh thiếu để người dùng nhập lại.\n"
+        "Trong trường 'reasoning', BẮT BUỘC trả về đúng 1 khối JSON:\n"
+        "```json\n"
+        "{\n"
+        '  "plot": {\n'
+        '    "length_mm": 20000,\n'
+        '    "width_mm": 5000,\n'
+        '    "target_build_m2": 0,\n'
+        '    "floors": 1,\n'
+        '    "front_setback_mm": 0,\n'
+        '    "rear_setback_mm": 0,\n'
+        '    "frontage_edge": "BOTTOM",\n'
+        '    "note": "Thửa đất chữ nhật 100m2, mặt tiền giáp đường BT"\n'
+        "  }\n"
+        "}\n"
+        "```"
+    )
+
+
+def parse_land_title(raw_text: str) -> PlotInfo | None:
+    """Extract PlotInfo from Vision AI JSON output for a Vietnamese Sổ đỏ image."""
+    candidates: list[str] = [
+        m.group(1) for m in re.finditer(r"```(?:json)?\s*(\{.*?\})\s*```", raw_text, flags=re.DOTALL)
+    ]
+    bare = re.search(r'\{\s*"plot"\s*:\s*\{.*?\}\s*\}', raw_text, flags=re.DOTALL)
+    if bare:
+        candidates.append(bare.group(0))
+
+    for raw in candidates:
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        item = obj.get("plot") if isinstance(obj.get("plot"), dict) else None
+        if item is None:
+            continue
+        length_mm = _to_mm(item.get("length_mm"), 0.0) if item.get("length_mm") else 0.0
+        width_mm = _to_mm(item.get("width_mm"), 0.0) if item.get("width_mm") else 0.0
+        front_sb = _to_mm(item.get("front_setback_mm"), 0.0) if item.get("front_setback_mm") else 0.0
+        rear_sb = _to_mm(item.get("rear_setback_mm"), 0.0) if item.get("rear_setback_mm") else 0.0
+        try:
+            target_build = max(0.0, float(item.get("target_build_m2", 0.0) or 0.0))
+        except (TypeError, ValueError):
+            target_build = 0.0
+        try:
+            floors = max(1, int(item.get("floors", 1) or 1))
+        except (TypeError, ValueError):
+            floors = 1
+        edge = str(item.get("frontage_edge", "BOTTOM")).strip().upper()
+        if edge not in ATTACH_DIRS:
+            edge = "BOTTOM"
+        note = str(item.get("note", "")).strip()
+        if length_mm <= 0 and width_mm <= 0 and not note:
+            continue
+        return PlotInfo(
+            length_mm=length_mm,
+            width_mm=width_mm,
+            target_build_m2=target_build,
+            floors=floors,
+            front_setback_mm=front_sb,
+            rear_setback_mm=rear_sb,
+            frontage_edge=edge,
+            note=note,
+        )
+    return None

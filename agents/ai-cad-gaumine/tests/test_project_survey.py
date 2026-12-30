@@ -289,6 +289,59 @@ class TestProjectSurvey(unittest.TestCase):
         )
         self.assertEqual(parsed[1].anchor_room, "Khách")
 
+    def test_plot_info_land_title_and_boundary_drawing(self) -> None:
+        from app.project import PlotInfo, parse_land_title
+
+        # 1. PlotInfo metrics for 100m2 plot with 60m2 house footprint
+        plot = PlotInfo(length_mm=20000.0, width_mm=5000.0, target_build_m2=60.0, floors=1)
+        self.assertTrue(plot.is_set)
+        self.assertEqual(plot.area_m2, 100.0)
+        self.assertEqual(plot.coverage_pct, 60.0)
+        self.assertEqual(plot.yard_m2, 40.0)
+
+        # 2. Storage roundtrip keeps plot info
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = ProjectData(project_name="Nhà dân 100m2", plot=plot)
+            saved = save_project(proj, Path(tmp))
+            loaded = load_project(saved)
+            self.assertEqual(loaded.plot.area_m2, 100.0)
+            self.assertEqual(loaded.plot.target_build_m2, 60.0)
+
+        # 3. Parse Sổ đỏ Vision JSON (meters normalized to mm)
+        raw = (
+            '```json\n{"plot":{"length_mm":20.0,"width_mm":5.0,'
+            '"frontage_edge":"BOTTOM","note":"Đất ở chữ nhật 100m2"}}\n```'
+        )
+        parsed_plot = parse_land_title(raw)
+        self.assertIsNotNone(parsed_plot)
+        assert parsed_plot is not None
+        self.assertEqual(parsed_plot.length_mm, 20000.0)
+        self.assertEqual(parsed_plot.width_mm, 5000.0)
+        self.assertEqual(parsed_plot.area_m2, 100.0)
+
+        # 4. Plot-only draw succeeds even with 0 rooms
+        cad = MockCadAdapter()
+        cad.connect()
+        res_plot = draw_survey_floorplan(cad, [], plot=plot, project_name="Nhà dân")
+        self.assertTrue(res_plot.ok)
+        self.assertTrue(res_plot.data["plot_drawn"])
+        self.assertEqual(res_plot.data["plot_area_m2"], 100.0)
+        self.assertIn("KT-HT-RANHDAT", {l.name for l in cad.get_drawing_state().layers})
+
+        # 5. Plot + rooms draw renders both boundary and schedule table
+        cad2 = MockCadAdapter()
+        cad2.connect()
+        rooms = [
+            RoomMeasurement("Khách", 4800.0, 4500.0, 3200.0),
+            RoomMeasurement("Bếp", 4800.0, 3000.0, 3200.0, attach_dir="RIGHT"),
+        ]
+        res_both = draw_survey_floorplan(cad2, rooms, plot=plot, project_name="Nhà dân")
+        self.assertTrue(res_both.ok)
+        self.assertTrue(res_both.data["plot_drawn"])
+        self.assertTrue(res_both.data["schedule_table_added"])
+        texts = [e.payload.get("text", "") for e in cad2._entities if e.kind == "Text"]
+        self.assertTrue(any("RANH DAT: 20.00m x 5.00m = 100.0 m2" in t for t in texts))
+
 
 if __name__ == "__main__":
     unittest.main()

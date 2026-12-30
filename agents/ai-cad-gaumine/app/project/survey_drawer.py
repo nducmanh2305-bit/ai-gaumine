@@ -7,10 +7,11 @@ import re
 
 from app.cad_bridge.base import ActionResult, CadAdapter, Point2D
 
-from .models import RoomMeasurement
+from .models import PlotInfo, RoomMeasurement
 
 
 SURVEY_LAYERS: tuple[tuple[str, int], ...] = (
+    ("KT-HT-RANHDAT", 1),
     ("KT-HT-TUONG", 7),
     ("KT-HT-CUA", 4),
     ("KT-HT-KETCAU", 6),
@@ -178,28 +179,100 @@ def draw_room_schedule_table(
     )
 
 
+def draw_plot_boundary(
+    cad: CadAdapter,
+    plot: PlotInfo,
+    origin: Point2D = (0.0, 0.0),
+) -> tuple[float, float, float, float]:
+    """Draw rectangular land plot boundary (KT-HT-RANHDAT), outer dims, and density summary."""
+    ox, oy = float(origin[0]), float(origin[1])
+    length = float(plot.length_mm)
+    width = float(plot.width_mm)
+    cad.add_rectangle((ox, oy), length, width, layer="KT-HT-RANHDAT")
+    cad.add_dim_aligned(
+        (ox, oy),
+        (ox + length, oy),
+        (ox + length / 2.0, oy - 1150.0),
+        layer="KT-HT-DIM",
+    )
+    cad.add_dim_aligned(
+        (ox, oy),
+        (ox, oy + width),
+        (ox - 1150.0, oy + width / 2.0),
+        layer="KT-HT-DIM",
+    )
+    parts = [f"RANH DAT: {length / 1000.0:.2f}m x {width / 1000.0:.2f}m = {plot.area_m2:.1f} m2"]
+    if plot.target_build_m2 > 0:
+        parts.append(f"XD: {plot.target_build_m2:.1f} m2 ({plot.coverage_pct:.1f}%)")
+        parts.append(f"San: {plot.yard_m2:.1f} m2")
+    if plot.floors > 1:
+        parts.append(f"{plot.floors} tang")
+    cad.add_text(
+        " | ".join(parts),
+        position=(ox, oy + width + 220.0),
+        height=200.0,
+        layer="KT-HT-RANHDAT",
+    )
+    return (ox, oy, ox + length, oy + width)
+
+
 def draw_survey_floorplan(
     cad: CadAdapter,
     rooms: list[RoomMeasurement],
     origin: Point2D = (0.0, 0.0),
     project_name: str = "",
     client_name: str = "",
+    plot: PlotInfo | None = None,
 ) -> ActionResult:
-    """Draw connected 2D rooms with thick walls (110/220), symbols, tags, and dims."""
+    """Draw connected 2D rooms with thick walls (110/220), symbols, tags, dims, and optional land plot."""
     if not cad.is_connected():
         return ActionResult(
             ok=False,
             message="Chưa kết nối AutoCAD. Hãy mở bản vẽ và bấm 'Kết nối AutoCAD đang mở' ở tab 4. Hồ sơ CAD.",
         )
     valid_rooms = [r for r in rooms if r.length_mm > 0 and r.width_mm > 0]
-    if not valid_rooms:
+    has_plot = plot is not None and plot.is_set
+    if not valid_rooms and not has_plot:
         return ActionResult(
             ok=False,
-            message="Chưa có thông số phòng hợp lệ. Hãy thêm ít nhất 1 phòng (Dài > 0, Rộng > 0).",
+            message="Chưa có thông số phòng hoặc ranh đất hợp lệ. Hãy thêm phòng hoặc nhập khu đất / Đọc Sổ đỏ.",
         )
 
     for layer_name, color_idx in SURVEY_LAYERS:
         cad.ensure_layer(layer_name, color_index=color_idx, set_active=False)
+
+    # Plot-only mode: draw Sổ đỏ boundary right away before room layout exists
+    if has_plot and not valid_rooms:
+        assert plot is not None
+        draw_plot_boundary(cad, plot, origin=origin)
+        title_parts = ["MAT BANG RANH DAT"]
+        if project_name.strip():
+            title_parts.append(project_name.strip().upper())
+        if client_name.strip():
+            title_parts.append(f"KH: {client_name.strip()}")
+        title_parts.append(f"DT dat: {plot.area_m2:.1f} m2")
+        cad.add_text(
+            " — ".join(title_parts),
+            position=(float(origin[0]), float(origin[1]) + float(plot.width_mm) + 540.0),
+            height=240.0,
+            layer="KT-HT-TEXT",
+        )
+        return ActionResult(
+            ok=True,
+            message=(
+                f"Đã dựng ranh đất {plot.length_mm / 1000.0:.2f}m × {plot.width_mm / 1000.0:.2f}m "
+                f"({plot.area_m2:.1f} m²) trên KT-HT-RANHDAT."
+            ),
+            data={
+                "room_count": 0,
+                "symbol_count": 0,
+                "total_area_m2": 0.0,
+                "plot_drawn": True,
+                "plot_area_m2": plot.area_m2,
+                "coverage_pct": plot.coverage_pct,
+                "schedule_table_added": False,
+            },
+        )
 
     placed = compute_room_positions(valid_rooms, origin=origin)
     total_area = 0.0
@@ -373,28 +446,56 @@ def draw_survey_floorplan(
             layer="KT-HT-DIM",
         )
 
+    plot_drawn = False
+    plot_area_m2 = 0.0
+    coverage_pct = 0.0
+    title_x = min_x
+    title_y = max_y + 420.0
+    table_x = max_x + 900.0
+    table_y = max_y
+
+    if has_plot and plot is not None:
+        plot_ox = min_x - float(plot.front_setback_mm)
+        plot_oy = min_y - float(plot.rear_setback_mm)
+        _, _, px1, py1 = draw_plot_boundary(cad, plot, origin=(plot_ox, plot_oy))
+        plot_drawn = True
+        plot_area_m2 = plot.area_m2
+        coverage_pct = plot.coverage_pct
+        title_x = min(min_x, plot_ox)
+        title_y = max(max_y, py1) + 540.0
+        table_x = max(max_x, px1) + 900.0
+        table_y = max(max_y, py1)
+
     title_parts = ["MAT BANG HIEN TRANG"]
     if project_name.strip():
         title_parts.append(project_name.strip().upper())
     if client_name.strip():
         title_parts.append(f"KH: {client_name.strip()}")
     title_parts.append(f"{len(valid_rooms)} phong | Tong: {total_area:.1f} m2")
+    if plot_drawn:
+        title_parts.append(f"Dat: {plot_area_m2:.1f} m2")
     cad.add_text(
         " — ".join(title_parts),
-        position=(min_x, max_y + 420.0),
+        position=(title_x, title_y),
         height=240.0,
         layer="KT-HT-TEXT",
     )
 
-    draw_room_schedule_table(cad, valid_rooms, origin=(max_x + 900.0, max_y))
+    draw_room_schedule_table(cad, valid_rooms, origin=(table_x, table_y))
 
-    dim_note = ", kèm DIM tổng & bảng thống kê" if overall_dims_added else ", kèm bảng thống kê"
+    extras: list[str] = []
+    if plot_drawn:
+        extras.append("ranh đất")
+    if overall_dims_added:
+        extras.append("DIM tổng")
+    extras.append("bảng thống kê")
+    dim_note = ", kèm " + " & ".join(extras)
     return ActionResult(
         ok=True,
         message=(
             f"Đã dựng mặt bằng hiện trạng ghép tường dày ({len(valid_rooms)} phòng, "
             f"{symbol_count} ký hiệu cửa/hộp KT/cột/dầm{dim_note}, tổng {total_area:.1f} m²) "
-            "trên KT-HT-TUONG / KT-HT-CUA / KT-HT-KETCAU / KT-HT-TEXT / KT-HT-DIM."
+            "trên KT-HT-RANHDAT / KT-HT-TUONG / KT-HT-CUA / KT-HT-KETCAU / KT-HT-TEXT / KT-HT-DIM."
         ),
         data={
             "room_count": len(valid_rooms),
@@ -404,5 +505,8 @@ def draw_survey_floorplan(
             "overall_length_mm": overall_length,
             "overall_width_mm": overall_width,
             "schedule_table_added": True,
+            "plot_drawn": plot_drawn,
+            "plot_area_m2": plot_area_m2,
+            "coverage_pct": coverage_pct,
         },
     )

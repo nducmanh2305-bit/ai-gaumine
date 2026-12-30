@@ -74,6 +74,74 @@ class RoomMeasurement:
 
 
 @dataclass
+class PlotInfo:
+    """Rectangular land plot / Sổ đỏ metadata for new-build residential projects."""
+
+    length_mm: float = 0.0
+    width_mm: float = 0.0
+    target_build_m2: float = 0.0
+    floors: int = 1
+    front_setback_mm: float = 0.0
+    rear_setback_mm: float = 0.0
+    frontage_edge: str = "BOTTOM"
+    note: str = ""
+
+    @property
+    def is_set(self) -> bool:
+        return self.length_mm > 0 and self.width_mm > 0
+
+    @property
+    def area_m2(self) -> float:
+        if not self.is_set:
+            return 0.0
+        return round((self.length_mm * self.width_mm) / 1_000_000.0, 2)
+
+    @property
+    def coverage_pct(self) -> float:
+        if self.area_m2 <= 0 or self.target_build_m2 <= 0:
+            return 0.0
+        return round((self.target_build_m2 / self.area_m2) * 100.0, 1)
+
+    @property
+    def yard_m2(self) -> float:
+        if self.area_m2 <= 0:
+            return 0.0
+        return round(max(0.0, self.area_m2 - max(0.0, self.target_build_m2)), 2)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> PlotInfo:
+        def _num(key: str) -> float:
+            try:
+                v = float(data.get(key, 0.0))
+            except (TypeError, ValueError):
+                return 0.0
+            return v if v > 0 else 0.0
+
+        try:
+            floors = max(1, int(data.get("floors", 1)))
+        except (TypeError, ValueError):
+            floors = 1
+
+        edge = str(data.get("frontage_edge", "BOTTOM")).strip().upper()
+        if edge not in ATTACH_DIRS:
+            edge = "BOTTOM"
+
+        return cls(
+            length_mm=_num("length_mm"),
+            width_mm=_num("width_mm"),
+            target_build_m2=_num("target_build_m2"),
+            floors=floors,
+            front_setback_mm=_num("front_setback_mm"),
+            rear_setback_mm=_num("rear_setback_mm"),
+            frontage_edge=edge,
+            note=str(data.get("note", "")).strip(),
+        )
+
+
+@dataclass
 class ProjectData:
     project_name: str = "Du an moi"
     client_name: str = ""
@@ -84,6 +152,7 @@ class ProjectData:
     site_photos: list[str] = field(default_factory=list)
     concept_notes: str = ""
     refs_3dnt: list[str] = field(default_factory=list)
+    plot: PlotInfo = field(default_factory=PlotInfo)
 
     @property
     def slug(self) -> str:
@@ -100,6 +169,7 @@ class ProjectData:
             "site_photos": list(self.site_photos),
             "concept_notes": self.concept_notes,
             "refs_3dnt": list(self.refs_3dnt),
+            "plot": self.plot.to_dict(),
         }
 
     @classmethod
@@ -113,6 +183,8 @@ class ProjectData:
         stage = str(data.get("stage", "SURVEY")).upper()
         if stage not in STAGES:
             stage = "SURVEY"
+        raw_plot = data.get("plot")
+        plot = PlotInfo.from_dict(raw_plot) if isinstance(raw_plot, dict) else PlotInfo()
         return cls(
             project_name=str(data.get("project_name", "Du an moi")).strip() or "Du an moi",
             client_name=str(data.get("client_name", "")).strip(),
@@ -123,4 +195,5 @@ class ProjectData:
             site_photos=[str(p) for p in data.get("site_photos", [])],
             concept_notes=str(data.get("concept_notes", "")),
             refs_3dnt=[str(p) for p in data.get("refs_3dnt", [])],
+            plot=plot,
         )
