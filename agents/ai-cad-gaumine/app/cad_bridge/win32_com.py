@@ -585,6 +585,44 @@ class Win32ComCadAdapter(CadAdapter):
 
                 # Nhãn công suất gọn bên trong
                 blk.AddText("DN", _to_variant_3d((div_x + 24.0, -hh + 28.0)), 48.0).Color = 7
+            elif kind == "cassette":
+                # Âm trần cassette 4 hướng thổi: mặt nạ vuông kép + lưới hồi trung tâm + 4 mũi tên thổi gió
+                inner_r = min(hw, hh) * 0.62
+                inner_pts = [(-inner_r, -inner_r), (inner_r, -inner_r), (inner_r, inner_r), (-inner_r, inner_r)]
+                ip = blk.AddLightWeightPolyline(_to_variant_2d_flat(inner_pts))
+                ip.Closed = True
+                blk.AddLine(_to_variant_3d((-hw, -hh)), _to_variant_3d((-inner_r, -inner_r)))
+                blk.AddLine(_to_variant_3d((hw, -hh)), _to_variant_3d((inner_r, -inner_r)))
+                blk.AddLine(_to_variant_3d((hw, hh)), _to_variant_3d((inner_r, inner_r)))
+                blk.AddLine(_to_variant_3d((-hw, hh)), _to_variant_3d((-inner_r, inner_r)))
+                # 4 mũi tên hướng thổi ra 4 phía
+                for dx, dy in ((0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)):
+                    sx, sy = dx * (hw + 20.0), dy * (hh + 20.0)
+                    tx, ty = dx * (hw + 140.0), dy * (hh + 140.0)
+                    px, py = -dy * 38.0, dx * 38.0
+                    blk.AddLine(_to_variant_3d((sx, sy)), _to_variant_3d((tx, ty)))
+                    blk.AddLine(_to_variant_3d((tx - dx * 52.0 + px, ty - dy * 52.0 + py)), _to_variant_3d((tx, ty)))
+                    blk.AddLine(_to_variant_3d((tx - dx * 52.0 - px, ty - dy * 52.0 - py)), _to_variant_3d((tx, ty)))
+                blk.AddText("CS", _to_variant_3d((-62.0, -28.0)), 62.0)
+            elif kind == "ducted":
+                # Dàn lạnh âm trần nối ống gió: thân hộp chữ X + 2 cổ ống gió cấp (-Y) + hồi (+Y)
+                blk.AddLine(_to_variant_3d((-hw, -hh)), _to_variant_3d((hw, hh)))
+                blk.AddLine(_to_variant_3d((-hw, hh)), _to_variant_3d((hw, -hh)))
+                # Cổ nối ống gió cấp (-Y) & hồi (+Y)
+                for y_base, y_out in ((-hh, -hh - 140.0), (hh, hh + 120.0)):
+                    duct_pts = [
+                        (-hw * 0.72, y_base),
+                        (hw * 0.72, y_base),
+                        (hw * 0.72, y_out),
+                        (-hw * 0.72, y_out),
+                    ]
+                    dp = blk.AddLightWeightPolyline(_to_variant_2d_flat(duct_pts))
+                    dp.Closed = True
+                # Mũi tên cấp gió (-Y)
+                blk.AddLine(_to_variant_3d((0.0, -hh - 140.0)), _to_variant_3d((0.0, -hh - 260.0)))
+                blk.AddLine(_to_variant_3d((-40.0, -hh - 205.0)), _to_variant_3d((0.0, -hh - 260.0)))
+                blk.AddLine(_to_variant_3d((40.0, -hh - 205.0)), _to_variant_3d((0.0, -hh - 260.0)))
+                blk.AddText("OG", _to_variant_3d((-56.0, -28.0)), 58.0)
             else:
                 # Dàn lạnh chi tiết: mặt nạ trước, lưới hồi gió trên, đèn báo, đầu chờ ống & 3 mũi tên thổi (-Y)
                 panel = [

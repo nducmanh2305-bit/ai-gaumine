@@ -78,6 +78,7 @@ class AcUnitSpec:
     indoor_rotation: float = 0.0
     outdoor_rotation: float = 0.0
     indoor_elevation_m: float = 2.30
+    ac_type: str = "indoor"  # indoor (treo tường) | cassette (âm trần) | ducted (ống gió)
 
 
 @dataclass
@@ -203,23 +204,33 @@ def draw_split_ac_1_to_1(
         return AcDrawResult(ok=False, message="Chưa kết nối AutoCAD.")
 
     preset = find_model_spec(spec.model_name, spec.btu)
-    indoor_size = spec.indoor_size or preset.indoor_size
+    ac_kind = (spec.ac_type or "indoor").strip().lower()
+    if ac_kind not in ("indoor", "cassette", "ducted"):
+        ac_kind = "indoor"
+    prefix_map = {"indoor": "DL", "cassette": "CS", "ducted": "OG"}
+    in_prefix = prefix_map[ac_kind]
+    default_in_size = (
+        (840.0, 840.0)
+        if ac_kind == "cassette"
+        else ((1000.0, 550.0) if ac_kind == "ducted" else preset.indoor_size)
+    )
+    indoor_size = spec.indoor_size or default_in_size
     outdoor_size = spec.outdoor_size or preset.outdoor_size
     unit_code = _sanitize_code(spec.unit_code)
     model_code = _sanitize_code(spec.model_name)
 
-    indoor_block = f"DL_{model_code}_{spec.btu}BTU_{unit_code}"
+    indoor_block = f"{in_prefix}_{model_code}_{spec.btu}BTU_{unit_code}"
     outdoor_block = f"DN_{model_code}_{spec.btu}BTU_{unit_code}"
 
     ensure_hvac_layers(cad)
 
-    # 1. Insert distinct searchable named blocks (DL with airflow arrows, DN with fan)
+    # 1. Insert distinct searchable named blocks (DL/CS/OG + green DN condenser)
     cad.insert_hvac_block(
         indoor_block,
         indoor_pos,
         width=indoor_size[0],
         height=indoor_size[1],
-        kind="indoor",
+        kind=ac_kind,
         rotation_deg=spec.indoor_rotation,
         layer="ME-AC-INDOOR",
     )

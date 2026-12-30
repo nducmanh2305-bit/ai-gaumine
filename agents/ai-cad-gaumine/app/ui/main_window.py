@@ -37,6 +37,7 @@ from app.project import (
     check_drawing_against_iso,
     draw_survey_floorplan,
     encode_image_file_b64,
+    fix_drawing_iso_layers,
     import_site_photos,
     import_site_video,
     load_project,
@@ -1096,6 +1097,19 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         elev_entry.insert(0, "2.30")
         elev_entry.pack(side="right")
 
+        ac_type_map = {
+            "Treo tường (DL)": "indoor",
+            "Cassette âm trần (CS)": "cassette",
+            "Nối ống gió (OG)": "ducted",
+        }
+        ac_type_var = tk.StringVar(value="Treo tường (DL)")
+        type_row = ctk.CTkFrame(win, fg_color="transparent")
+        type_row.pack(fill="x", padx=14, pady=(2, 2))
+        ctk.CTkLabel(type_row, text="Loại dàn lạnh:", anchor="w").pack(side="left", padx=(0, 8))
+        ctk.CTkOptionMenu(
+            type_row, variable=ac_type_var, values=list(ac_type_map.keys()), width=190
+        ).pack(side="right")
+
         def sync_from_btu(choice: str) -> None:
             btu = int(choice)
             models = get_models_for_btu(btu)
@@ -1224,6 +1238,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                 elev_m = 2.30
             if elev_m <= 0:
                 elev_m = 2.30
+            selected_ac_type = ac_type_map.get(ac_type_var.get(), "indoor")
             win.destroy()
 
             hud = ctk.CTkToplevel(root)
@@ -1411,6 +1426,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                         indoor_rotation=in_rot,
                         outdoor_rotation=out_rot,
                         indoor_elevation_m=elev_m,
+                        ac_type=selected_ac_type,
                     )
                     res = draw_split_ac_1_to_1(
                         cad,
@@ -1580,7 +1596,17 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         append_log(res.message)
         if res.ok:
             messagebox.showinfo("QA ISO đạt chuẩn", res.message)
-        else:
+            return
+        issues = bool(res.data and (res.data.get("missing") or res.data.get("wrong_color")))
+        if issues and messagebox.askyesno(
+            "Kết quả QA ISO — Tự sửa?",
+            f"{res.message}\n\nBạn có muốn AI CAD Gaumine tự tạo/sửa các layer này theo đúng ISO không?",
+        ):
+            fix_res = fix_drawing_iso_layers(cad, company_iso_dir)
+            append_log(fix_res.message)
+            messagebox.showinfo("Đã đồng bộ ISO", fix_res.message)
+            refresh_state()
+        elif not issues:
             messagebox.showwarning("Kết quả QA ISO", res.message)
 
     ctk.CTkButton(

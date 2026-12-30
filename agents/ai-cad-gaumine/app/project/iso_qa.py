@@ -81,3 +81,50 @@ def check_drawing_against_iso(cad: CadAdapter, iso_dir: Path) -> ActionResult:
             "wrong_color": wrong_color,
         },
     )
+
+
+def fix_drawing_iso_layers(cad: CadAdapter, iso_dir: Path) -> ActionResult:
+    """Create missing layers and restore expected ACI colors per company ISO standards."""
+    if not cad.is_connected():
+        return ActionResult(
+            ok=False,
+            message="Chưa kết nối AutoCAD. Hãy kết nối bản vẽ trước khi tự sửa Layer ISO.",
+        )
+    expected = parse_iso_layers(iso_dir)
+    if not expected:
+        return ActionResult(
+            ok=False,
+            message="Chưa có quy chuẩn Layer ISO. Hãy nạp file .dwg ISO ở tab '2. Concept' trước.",
+        )
+
+    state = cad.get_drawing_state()
+    actual = {ly.name.lower(): int(ly.color_index) for ly in state.layers}
+    created: list[str] = []
+    recolored: list[str] = []
+
+    for exp_name, exp_color in expected.items():
+        key = exp_name.lower()
+        if key not in actual:
+            cad.ensure_layer(exp_name, color_index=exp_color, set_active=False)
+            created.append(exp_name)
+        elif actual[key] != exp_color:
+            cad.ensure_layer(exp_name, color_index=exp_color, set_active=False)
+            recolored.append(exp_name)
+
+    if not created and not recolored:
+        return ActionResult(
+            ok=True,
+            message=f"Bản vẽ '{state.drawing_name}' đã đủ và đúng màu 100% ({len(expected)} layer ISO).",
+            data={"created": [], "recolored": []},
+        )
+
+    parts = [f"Đã đồng bộ ISO cho '{state.drawing_name}':"]
+    if created:
+        parts.append(f"- Đã tạo mới ({len(created)}): " + ", ".join(created[:12]) + (" ..." if len(created) > 12 else ""))
+    if recolored:
+        parts.append(f"- Đã chỉnh lại màu ({len(recolored)}): " + ", ".join(recolored[:12]) + (" ..." if len(recolored) > 12 else ""))
+    return ActionResult(
+        ok=True,
+        message="\n".join(parts),
+        data={"created": created, "recolored": recolored},
+    )
