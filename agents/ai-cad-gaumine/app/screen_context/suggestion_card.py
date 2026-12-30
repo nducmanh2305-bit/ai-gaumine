@@ -274,16 +274,29 @@ def render_suggestion_preview(
     font_badge = _load_font(15, bold=True)
 
     units = overlay_units if overlay_units is not None else extract_overlay_units(log_text)
-    suggestion = extract_latest_suggestion(log_text)
     wrapped_lines: list[tuple[str, tuple[int, int, int] | None]] = []
-    for raw_line in suggestion.splitlines():
-        raw_line = raw_line.strip()
-        if not raw_line:
-            wrapped_lines.append(("", None))
-            continue
-        color = _badge_color(raw_line)
-        for chunk in textwrap.wrap(raw_line, width=86) or [raw_line]:
-            wrapped_lines.append((chunk, color))
+    if units:
+        for idx, u in enumerate(units[:6], start=1):
+            code = str(u.get("code") or f"AC{idx:02d}")
+            btu_raw = u.get("btu")
+            btu_str = f" ({int(btu_raw)//1000}K)" if isinstance(btu_raw, (int, float)) and btu_raw >= 1000 else ""
+            note = str(u.get("note") or u.get("room") or "").strip()
+            line = f"{code}{btu_str}: {note}" if note else f"{code}{btu_str} — đã ghim DL / DN / ống đồng / thoát ngưng"
+            for chunk in (textwrap.wrap(line, width=92) or [line])[:1]:
+                wrapped_lines.append((chunk, (56, 189, 248)))
+    else:
+        suggestion = extract_latest_suggestion(log_text)
+        for raw_line in suggestion.splitlines():
+            raw_line = raw_line.strip()
+            if not raw_line:
+                continue
+            color = _badge_color(raw_line)
+            for chunk in textwrap.wrap(raw_line, width=92) or [raw_line]:
+                wrapped_lines.append((chunk, color))
+                if len(wrapped_lines) >= 4:
+                    break
+            if len(wrapped_lines) >= 4:
+                break
 
     # Load and annotate floor-plan screenshot if available
     cad_img: Image.Image | None = None
@@ -292,7 +305,7 @@ def render_suggestion_preview(
             raw_bytes = base64.b64decode(screenshot_b64)
             loaded = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
             max_w = width - pad * 2
-            max_h = 680
+            max_h = 720
             scale = min(max_w / loaded.width, max_h / loaded.height, 1.0)
             new_size = (max(1, int(loaded.width * scale)), max(1, int(loaded.height * scale)))
             cad_img = loaded.resize(new_size, Image.Resampling.LANCZOS)
@@ -301,11 +314,11 @@ def render_suggestion_preview(
         except Exception:  # noqa: BLE001
             cad_img = None
 
-    header_h = 84
-    img_block_h = (cad_img.height + 24) if cad_img is not None else 0
+    header_h = 80
+    img_block_h = (cad_img.height + 20) if cad_img is not None else 0
     line_h = 26
-    body_h = max(120, min(420, len(wrapped_lines) * line_h + 48))
-    legend_h = 46
+    body_h = max(70, min(176, len(wrapped_lines) * line_h + 28))
+    legend_h = 44
     total_h = header_h + img_block_h + body_h + legend_h + pad * 2
 
     canvas = Image.new("RGB", (width, total_h), bg_color)
@@ -313,10 +326,10 @@ def render_suggestion_preview(
 
     draw.rectangle([0, 0, width, header_h], fill=(24, 31, 44))
     draw.rectangle([0, header_h - 4, width, header_h], fill=accent)
-    draw.text((pad, 16), title, fill=text_color, font=font_title)
-    mode_txt = f"Đã ghim {len(units)} cụm máy trên mặt bằng" if (cad_img and units) else "Chưa có tọa độ AI — hiển thị tóm tắt"
+    draw.text((pad, 15), title, fill=text_color, font=font_title)
+    mode_txt = f"Đã ghim {len(units)} cụm máy trên mặt bằng" if (cad_img and units) else "Chưa có tọa độ AI — xem tóm tắt ngắn"
     ts = datetime.now().strftime("%d/%m/%Y %H:%M")
-    draw.text((pad, 52), f"{mode_txt} • {ts}", fill=muted_color, font=font_sub)
+    draw.text((pad, 50), f"{mode_txt} • {ts}", fill=muted_color, font=font_sub)
 
     y = header_h + pad
     if cad_img is not None:
@@ -328,12 +341,12 @@ def render_suggestion_preview(
             width=2,
         )
         canvas.paste(cad_img, (x_img, y))
-        y += cad_img.height + 24
+        y += cad_img.height + 20
 
     panel_rect = [pad, y, width - pad, y + body_h]
     draw.rounded_rectangle(panel_rect, radius=10, fill=panel_color, outline=border_color, width=2)
-    text_y = y + 20
-    max_text_y = y + body_h - 24
+    text_y = y + 14
+    max_text_y = y + body_h - 18
     for line, dot_color in wrapped_lines:
         if text_y > max_text_y:
             break

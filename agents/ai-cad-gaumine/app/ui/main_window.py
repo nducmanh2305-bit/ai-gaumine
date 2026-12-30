@@ -20,6 +20,12 @@ from app.config import (
     save_local_settings,
 )
 from app.screen_context import capture_primary_screen, save_capture_to_dir
+from app.screen_context.reference_store import (
+    add_reference_files,
+    build_reference_context,
+    clear_references,
+    list_references,
+)
 from app.screen_context.suggestion_card import (
     extract_overlay_units,
     render_suggestion_preview,
@@ -533,19 +539,19 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
             adv_btn.configure(state="disabled", text="AI đang xem mặt bằng...")
             append_log("Đang gửi ảnh mặt bằng để AI đề xuất vị trí lắp đặt điều hòa...")
             cur_state = cad.get_drawing_state()
+            ref_ctx = build_reference_context()
+            ref_section = f"\n\n{ref_ctx}\n" if ref_ctx else ""
             advisor_prompt = (
-                "Hãy quan sát kỹ mặt bằng trong ảnh màn hình và chỉ MÔ TẢ / GỢI Ý phương án "
-                "lắp đặt điều hòa hợp lý nhất (KHÔNG chạy tool nào, để actions=[]): "
-                "1) Từng phòng nên đặt công suất bao nhiêu BTU, "
-                "2) Vị trí tường đặt Dàn lạnh (tránh thổi thẳng vào đầu giường/sofa), "
-                "3) Vị trí đặt Dàn nóng ngoài ban công/logia, "
-                "4) Hướng đi ống đồng và điểm thoát nước ngưng gần nhất.\n"
+                "Hãy quan sát kỹ mặt bằng trong ảnh màn hình và chỉ ĐỀ XUẤT NGẮN GỌN phương án "
+                "lắp đặt điều hòa (KHÔNG chạy tool nào, để actions=[]). "
+                "Mỗi máy chỉ ghi 1 dòng súc tích (mã máy, BTU, vị trí dàn lạnh, hướng gió, dàn nóng, điểm thoát nước)."
+                f"{ref_section}\n"
                 "CUỐI CÙNG, trong trường 'reasoning', BẮT BUỘC thêm 1 khối JSON đánh dấu tọa độ "
                 "tương đối trên ảnh (0.0 đến 1.0, gốc trên-trái) theo đúng mẫu:\n"
                 "```json\n"
-                '{"units":[{"code":"AC01","btu":12000,"dl":[0.45,0.35],"blow_dir":[1,0],"dn":[0.15,0.20],"drain":[0.35,0.55]}]}\n'
+                '{"units":[{"code":"AC01","btu":12000,"note":"Trên cửa PN, thoát về WC","dl":[0.45,0.35],"blow_dir":[1,0],"dn":[0.15,0.20],"drain":[0.35,0.55]}]}\n'
                 "```\n"
-                "Trong đó: dl=[x,y] là tâm dàn lạnh, blow_dir=[dx,dy] là hướng thổi gió, "
+                "dl=[x,y] là tâm dàn lạnh, blow_dir=[dx,dy] là hướng thổi gió, "
                 "dn=[x,y] là tâm dàn nóng ngoài ban công/logia, drain=[x,y] là điểm thoát nước ngưng."
             )
 
@@ -811,14 +817,93 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                 root.deiconify()
                 root.lift()
 
+        def on_open_ref_store() -> None:
+            ref_win = ctk.CTkToplevel(win)
+            ref_win.title("Kho dữ liệu 3DNT (PDF) & 3D (SketchUp)")
+            ref_win.geometry("460x390")
+            ref_win.attributes("-topmost", True)
+
+            ctk.CTkLabel(
+                ref_win,
+                text="Nạp file PDF 3DNT, file 3D (.skp), ảnh render (.png/.jpg) hoặc ghi chú\nđể AI lấy làm căn cứ khi gợi ý vị trí điều hòa:",
+                anchor="w",
+                justify="left",
+            ).pack(fill="x", padx=14, pady=(12, 6))
+
+            note_entry = ctk.CTkEntry(
+                ref_win,
+                placeholder_text="Ghi chú nhanh (VD: PN con gái lắp trên cửa sổ, thoát về WC)",
+            )
+            note_entry.pack(fill="x", padx=14, pady=(0, 6))
+
+            list_box = ctk.CTkTextbox(ref_win, height=180)
+            list_box.pack(fill="both", expand=True, padx=14, pady=4)
+
+            def refresh_list() -> None:
+                list_box.delete("1.0", "end")
+                items = list_references()
+                if not items:
+                    list_box.insert("end", "(Chưa có file tham chiếu nào.)\n")
+                    return
+                for it in items:
+                    note_txt = f" — {it['note']}" if it.get("note") else ""
+                    list_box.insert(
+                        "end",
+                        f"• [{it.get('kind')}] {it.get('name')} ({it.get('size_kb')} KB){note_txt}\n",
+                    )
+
+            def pick_files() -> None:
+                from tkinter import filedialog
+
+                paths = filedialog.askopenfilenames(
+                    title="Chọn file 3DNT PDF / SketchUp / Ảnh 3D",
+                    filetypes=[
+                        ("Tài liệu 3DNT / SU", "*.pdf *.skp *.png *.jpg *.jpeg *.webp *.txt *.md"),
+                        ("Tất cả file", "*.*"),
+                    ],
+                )
+                if not paths:
+                    return
+                added = add_reference_files(list(paths), note=note_entry.get())
+                note_entry.delete(0, "end")
+                refresh_list()
+                append_log(f"Đã nạp {len(added)} file vào Kho 3DNT / SU làm căn cứ thiết kế.")
+
+            def clear_all() -> None:
+                clear_references()
+                refresh_list()
+                append_log("Đã xóa danh sách file tham chiếu trong Kho 3DNT / SU.")
+
+            row = ctk.CTkFrame(ref_win, fg_color="transparent")
+            row.pack(fill="x", padx=14, pady=(6, 12))
+            ctk.CTkButton(row, text="Thêm file PDF / SU / Ảnh", command=pick_files).pack(
+                side="left", fill="x", expand=True, padx=(0, 6)
+            )
+            ctk.CTkButton(
+                row, text="Xóa kho", command=clear_all, width=82, fg_color="#8b2635", hover_color="#a83244"
+            ).pack(side="right")
+
+            refresh_list()
+
+        adv_row = ctk.CTkFrame(win, fg_color="transparent")
+        adv_row.pack(fill="x", padx=14, pady=(8, 4))
         adv_btn = ctk.CTkButton(
-            win,
+            adv_row,
             text="AI Gợi ý vị trí mặt bằng",
             command=on_ai_advise,
             fg_color="#2b6cb0",
             height=32,
         )
-        adv_btn.pack(fill="x", padx=14, pady=(8, 4))
+        adv_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ctk.CTkButton(
+            adv_row,
+            text="Kho 3DNT / SU",
+            command=on_open_ref_store,
+            fg_color="#0f766e",
+            hover_color="#115e59",
+            width=120,
+            height=32,
+        ).pack(side="right")
 
         ctk.CTkButton(
             win, text="Chọn điểm trên AutoCAD & Vẽ", command=on_pick_and_draw, height=36

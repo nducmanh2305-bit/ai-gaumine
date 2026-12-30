@@ -64,9 +64,14 @@ class TestSuggestionCard(unittest.TestCase):
             render_suggestion_preview(sample_log, p_plain, screenshot_b64=b64, overlay_units=[])
             render_suggestion_preview(sample_log, p_marked, screenshot_b64=b64)
             with Image.open(p_plain) as im_plain, Image.open(p_marked) as im_marked:
-                self.assertEqual(im_plain.size, im_marked.size)
+                self.assertEqual(im_plain.width, im_marked.width)
+                self.assertLessEqual(im_marked.height, im_plain.height)
                 # Ensure overlay actually painted markers on top of the floor plan
-                self.assertNotEqual(im_plain.tobytes(), im_marked.tobytes())
+                crop_box = (0, 80, 1280, 480)
+                self.assertNotEqual(
+                    im_plain.crop(crop_box).tobytes(),
+                    im_marked.crop(crop_box).tobytes(),
+                )
 
 
 if __name__ == "__main__":
