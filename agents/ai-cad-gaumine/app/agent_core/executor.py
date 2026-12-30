@@ -66,6 +66,36 @@ class AgentExecutor:
                         pass
         return fn(self._cad), "com"
 
+    def _write_with_ipc_fallback(self, fn: Any) -> ActionResult:
+        """Try typed atomic IPC L1 write first when available; fall back to default adapter."""
+        ipc = self._ipc_read
+        transient = False
+        if ipc is None and type(self._cad).__name__ == "Win32ComCadAdapter":
+            from app.cad_bridge.dotnet_ipc import try_connect_latest_ipc
+
+            ipc = try_connect_latest_ipc(allow_l1_write=True)
+            transient = ipc is not None
+        if ipc is not None and getattr(ipc, "bridge_level", "L0") == "L1":
+            try:
+                res: ActionResult = fn(ipc)
+                if res.ok:
+                    return res
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                if transient:
+                    try:
+                        ipc.disconnect()
+                    except Exception:  # noqa: BLE001
+                        pass
+        elif transient and ipc is not None:
+            try:
+                ipc.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+        return fn(self._cad)
+
+
 
     def plan(
         self,
@@ -103,20 +133,26 @@ class AgentExecutor:
         args = action.args
 
         if tool == "ensure_layer":
-            return self._cad.ensure_layer(
-                name=str(args["name"]),
-                color_index=int(args.get("color_index", 7)),
-                set_active=bool(args.get("set_active", True)),
+            layer_name = str(args["name"])
+            color_idx = int(args.get("color_index", 7))
+            set_active = bool(args.get("set_active", True))
+            return self._write_with_ipc_fallback(
+                lambda a: a.ensure_layer(
+                    name=layer_name,
+                    color_index=color_idx,
+                    set_active=set_active,
+                )
             )
         if tool == "set_selection_layer":
             return self._cad.set_selection_layer(layer_name=str(args["layer_name"]))
         if tool == "add_line":
             s = args["start"]
             e = args["end"]
-            return self._cad.add_line(
-                start=(float(s[0]), float(s[1])),
-                end=(float(e[0]), float(e[1])),
-                layer=args.get("layer"),
+            start_pt = (float(s[0]), float(s[1]))
+            end_pt = (float(e[0]), float(e[1]))
+            layer = args.get("layer")
+            return self._write_with_ipc_fallback(
+                lambda a: a.add_line(start=start_pt, end=end_pt, layer=layer)
             )
         if tool == "add_rectangle":
             c = args.get("corner1", [0.0, 0.0])
@@ -135,11 +171,17 @@ class AgentExecutor:
             )
         if tool == "add_text":
             p = args.get("position", [0.0, 0.0])
-            return self._cad.add_text(
-                text=str(args["text"]),
-                position=(float(p[0]), float(p[1])),
-                height=float(args.get("height", 150.0)),
-                layer=args.get("layer"),
+            text_val = str(args["text"])
+            pos_pt = (float(p[0]), float(p[1]))
+            text_h = float(args.get("height", 150.0))
+            layer = args.get("layer")
+            return self._write_with_ipc_fallback(
+                lambda a: a.add_text(
+                    text=text_val,
+                    position=pos_pt,
+                    height=text_h,
+                    layer=layer,
+                )
             )
         if tool == "add_dim_aligned":
             p1 = args["p1"]
