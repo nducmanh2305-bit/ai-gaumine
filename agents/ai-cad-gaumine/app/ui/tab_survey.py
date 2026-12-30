@@ -434,8 +434,18 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
             if ctx.current_project.rooms:
                 total = sum(r.area_m2 for r in ctx.current_project.rooms)
                 rooms_box.insert("end", f"MB gợi ý ({len(ctx.current_project.rooms)} phòng, {total:.1f} m²):\n")
+                pick_labels: list[str] = []
                 for idx, r in enumerate(ctx.current_project.rooms, start=1):
-                    rooms_box.insert("end", f"  {idx}. {r.name}: {r.length_mm / 1000.0:.2f}×{r.width_mm / 1000.0:.2f}m ({r.area_m2:.1f}m²)\n")
+                    pos_txt = (
+                        f" • ({r.x_mm / 1000.0:.1f},{r.y_mm / 1000.0:.1f})m"
+                        if r.x_mm is not None and r.y_mm is not None
+                        else ""
+                    )
+                    rooms_box.insert(
+                        "end",
+                        f"  {idx}. {r.name}: {r.length_mm / 1000.0:.2f}×{r.width_mm / 1000.0:.2f}m ({r.area_m2:.1f}m²){pos_txt}\n",
+                    )
+                    pick_labels.append(f"{idx}. {r.name}")
                 overlaps = detect_room_overlaps(ctx.current_project.rooms)
                 if overlaps:
                     pair_txt = ", ".join(f"{a} ↔ {b}" for a, b in overlaps[:3])
@@ -448,6 +458,14 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
                         "end",
                         f"⚠ Tổng MB gợi ý ({total:.1f} m²) > tối đa QCVN ({p.max_build_m2:.1f} m²)\n",
                     )
+                cur_val = room_pick_var.get()
+                room_pick_menu.configure(values=pick_labels, state="normal")
+                room_pick_var.set(cur_val if cur_val in pick_labels else pick_labels[0])
+                room_pick_row.pack(fill="x", padx=6, pady=(0, 3), after=rooms_box)
+            else:
+                room_pick_menu.configure(values=["(Chưa có phòng)"], state="disabled")
+                room_pick_var.set("(Chưa có phòng)")
+                room_pick_row.pack_forget()
             rooms_box.insert("end", f"→ File đính kèm hiện trạng: {len(ctx.current_project.site_photos)} file\n")
             return
 
@@ -525,6 +543,84 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
             messagebox.showinfo("Chưa chọn phòng", "Hãy chọn 1 phòng trong danh sách để sửa.")
             return
         r = ctx.current_project.rooms[idx]
+        if ctx.current_project.project_mode == "NEW":
+            dlg = ctx.ctk.CTkToplevel(ctx.root)
+            dlg.title(f"Sửa phòng gợi ý #{idx + 1}")
+            dlg.geometry("420x270")
+            dlg.attributes("-topmost", True)
+
+            def _labeled_entry(parent_f: Any, label: str, val: str, w: int = 120) -> Any:
+                ctx.ctk.CTkLabel(parent_f, text=label, width=62, anchor="w").pack(side="left")
+                e = ctx.ctk.CTkEntry(parent_f, width=w, height=26)
+                e.insert(0, val)
+                e.pack(side="left", padx=(0, 8))
+                return e
+
+            r1 = ctx.ctk.CTkFrame(dlg, fg_color="transparent")
+            r1.pack(fill="x", padx=14, pady=(12, 4))
+            e_name = _labeled_entry(r1, "Tên:", r.name, w=180)
+            e_wall = tk.StringVar(value="220" if r.wall_mm >= 180 else "110")
+            ctx.ctk.CTkOptionMenu(r1, variable=e_wall, values=["110", "220"], width=68, height=26).pack(side="left")
+
+            r2 = ctx.ctk.CTkFrame(dlg, fg_color="transparent")
+            r2.pack(fill="x", padx=14, pady=4)
+            e_len = _labeled_entry(r2, "Dài mm:", f"{r.length_mm:g}", w=95)
+            e_wid = _labeled_entry(r2, "Rộng mm:", f"{r.width_mm:g}", w=95)
+
+            r3 = ctx.ctk.CTkFrame(dlg, fg_color="transparent")
+            r3.pack(fill="x", padx=14, pady=4)
+            e_x = _labeled_entry(r3, "X mm:", "" if r.x_mm is None else f"{r.x_mm:g}", w=95)
+            e_y = _labeled_entry(r3, "Y mm:", "" if r.y_mm is None else f"{r.y_mm:g}", w=95)
+
+            r4 = ctx.ctk.CTkFrame(dlg, fg_color="transparent")
+            r4.pack(fill="x", padx=14, pady=4)
+            e_h = _labeled_entry(r4, "Cao mm:", f"{r.height_mm:g}", w=95)
+
+            r5 = ctx.ctk.CTkFrame(dlg, fg_color="transparent")
+            r5.pack(fill="x", padx=14, pady=4)
+            e_note = _labeled_entry(r5, "Ghi chú:", r.note, w=300)
+
+            def _save_edit() -> None:
+                try:
+                    n_len = float(e_len.get().strip())
+                    n_wid = float(e_wid.get().strip())
+                    n_h = float(e_h.get().strip() or 3000.0)
+                    raw_x = e_x.get().strip()
+                    raw_y = e_y.get().strip()
+                    n_x = float(raw_x) if raw_x != "" else None
+                    n_y = float(raw_y) if raw_y != "" else None
+                except ValueError:
+                    messagebox.showwarning("Sai định dạng số", "Kích thước và tọa độ X/Y phải là số (mm).", parent=dlg)
+                    return
+                if n_len <= 0 or n_wid <= 0:
+                    messagebox.showwarning("Sai kích thước", "Dài và Rộng phải lớn hơn 0.", parent=dlg)
+                    return
+                ctx.current_project.rooms[idx] = RoomMeasurement(
+                    name=e_name.get().strip() or r.name,
+                    length_mm=n_len,
+                    width_mm=n_wid,
+                    height_mm=n_h,
+                    note=e_note.get().strip(),
+                    wall_mm=float(e_wall.get() or 110.0),
+                    attach_dir=r.attach_dir,
+                    door_edge=r.door_edge,
+                    window_edge=r.window_edge,
+                    anchor_room=r.anchor_room,
+                    x_mm=n_x,
+                    y_mm=n_y,
+                )
+                dlg.destroy()
+                refresh_rooms_box()
+                ctx.append_log(f"Đã cập nhật phòng gợi ý #{idx + 1}: {ctx.current_project.rooms[idx].name}.")
+
+            brow = ctx.ctk.CTkFrame(dlg, fg_color="transparent")
+            brow.pack(fill="x", padx=14, pady=(12, 10))
+            ctx.ctk.CTkButton(brow, text="Lưu sửa", command=_save_edit, fg_color="#d97706", hover_color="#b45309").pack(
+                side="left", fill="x", expand=True, padx=(0, 6)
+            )
+            ctx.ctk.CTkButton(brow, text="Hủy", command=dlg.destroy, width=72, fg_color="#3b4252").pack(side="right")
+            return
+
         rm_name_e.delete(0, "end")
         rm_name_e.insert(0, r.name)
         rm_len_e.delete(0, "end")
