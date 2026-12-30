@@ -1,0 +1,487 @@
+"""Tab 1 builder: Hiện trạng & đo đạc -> mặt bằng CAD."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import messagebox
+from typing import Any
+
+from app.project import (
+    ProjectData,
+    RoomMeasurement,
+    VIDEO_EXTENSIONS,
+    build_sketch_prompt,
+    draw_survey_floorplan,
+    encode_image_file_b64,
+    export_survey_report,
+    import_site_photos,
+    import_site_video,
+    list_projects,
+    load_project,
+    parse_sketch_rooms,
+    project_dir,
+    save_project,
+    slugify_name,
+)
+
+from .context import UiContext
+
+
+def build_survey_tab(parent: Any, ctx: UiContext) -> None:
+    # ---- TAB 1: HIỆN TRẠNG & ĐO ĐẠC -> MẶT BẰNG CAD ----
+    p_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
+    p_row.pack(fill="x", padx=6, pady=(4, 2))
+    proj_name_entry = ctx.ctk.CTkEntry(p_row, placeholder_text="Tên dự án / công trình")
+    proj_name_entry.pack(side="left", fill="x", expand=True, padx=(0, 4))
+    client_entry = ctx.ctk.CTkEntry(p_row, placeholder_text="Khách hàng", width=150)
+    client_entry.pack(side="right")
+
+    rm_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
+    rm_row.pack(fill="x", padx=6, pady=(4, 2))
+    rm_name_e = ctx.ctk.CTkEntry(rm_row, placeholder_text="Tên phòng", width=115)
+    rm_name_e.pack(side="left", padx=(0, 3))
+    rm_len_e = ctx.ctk.CTkEntry(rm_row, placeholder_text="Dài mm", width=70)
+    rm_len_e.pack(side="left", padx=2)
+    rm_wid_e = ctx.ctk.CTkEntry(rm_row, placeholder_text="Rộng mm", width=70)
+    rm_wid_e.pack(side="left", padx=2)
+    rm_h_e = ctx.ctk.CTkEntry(rm_row, placeholder_text="Cao", width=55)
+    rm_h_e.insert(0, "3000")
+    rm_h_e.pack(side="left", padx=2)
+    rm_note_e = ctx.ctk.CTkEntry(rm_row, placeholder_text="Cửa đi/cửa sổ/hộp KT/cột/dầm")
+    rm_note_e.pack(side="left", fill="x", expand=True, padx=(2, 0))
+
+    rm_opts_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
+    rm_opts_row.pack(fill="x", padx=6, pady=(2, 2))
+    ctx.ctk.CTkLabel(rm_opts_row, text="Tường:", width=40, anchor="w").pack(side="left")
+    wall_var = tk.StringVar(value="110")
+    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=wall_var, values=["110", "220"], width=58, height=26).pack(side="left", padx=(0, 4))
+    ctx.ctk.CTkLabel(rm_opts_row, text="Ghép:", width=34, anchor="w").pack(side="left")
+    attach_map = {"Phải": "RIGHT", "Trái": "LEFT", "Trên": "TOP", "Dưới": "BOTTOM"}
+    attach_var = tk.StringVar(value="Phải")
+    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=attach_var, values=list(attach_map.keys()), width=60, height=26).pack(side="left", padx=(0, 4))
+    ctx.ctk.CTkLabel(rm_opts_row, text="Cửa:", width=28, anchor="w").pack(side="left")
+    door_edge_var = tk.StringVar(value="Dưới")
+    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=door_edge_var, values=list(attach_map.keys()), width=58, height=26).pack(side="left", padx=(0, 4))
+    ctx.ctk.CTkLabel(rm_opts_row, text="Sổ:", width=22, anchor="w").pack(side="left")
+    window_edge_var = tk.StringVar(value="Trên")
+    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=window_edge_var, values=list(attach_map.keys()), width=58, height=26).pack(side="left", padx=(0, 4))
+
+    def on_read_sketch() -> None:
+        from tkinter import filedialog
+
+        path = filedialog.askopenfilename(
+            title="Chọn ảnh chụp phác thảo tay",
+            filetypes=[("Ảnh phác thảo", "*.jpg *.jpeg *.png *.webp *.bmp"), ("Tất cả file", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            sketch_b64 = encode_image_file_b64(path)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Lỗi đọc ảnh", f"Không mở được ảnh phác thảo: {exc}")
+            return
+        sketch_btn.configure(state="disabled", text="Đang đọc...")
+        ctx.append_log(f"Đang gửi ảnh phác thảo '{Path(path).name}' để AI đọc số đo phòng...")
+        cur_state = ctx.cad.get_drawing_state()
+
+        def worker() -> None:
+            plan = ctx.executor.plan(
+                build_sketch_prompt(),
+                screenshot_b64=sketch_b64,
+                drawing_state=cur_state,
+            )
+
+            def finish() -> None:
+                sketch_btn.configure(state="normal", text="Đọc phác thảo")
+                parsed = parse_sketch_rooms(plan.reasoning)
+                if not parsed:
+                    msg = (
+                        "AI chưa trích được bảng số đo từ ảnh phác thảo. "
+                        "Hãy kiểm tra Cài đặt AI (model có hỗ trợ ảnh) hoặc nhập phòng thủ công."
+                    )
+                    ctx.append_log(msg)
+                    messagebox.showwarning("Chưa đọc được phác thảo", msg)
+                    return
+                if ctx.current_project.rooms:
+                    choice = messagebox.askyesnocancel(
+                        "Thay thế hay Cộng thêm?",
+                        f"AI đọc được {len(parsed)} phòng mới (đang có {len(ctx.current_project.rooms)} phòng).\n\n"
+                        "• Chọn YES = Thay thế toàn bộ danh sách cũ\n"
+                        "• Chọn NO = Cộng thêm vào cuối danh sách\n"
+                        "• Chọn Cancel = Hủy bỏ",
+                    )
+                    if choice is None:
+                        ctx.append_log("Đã hủy nhập phòng từ ảnh phác thảo.")
+                        return
+                    if choice:
+                        ctx.current_project.rooms = parsed
+                        action_lbl = "Thay thế bằng"
+                    else:
+                        ctx.current_project.rooms.extend(parsed)
+                        action_lbl = "Cộng thêm"
+                else:
+                    ctx.current_project.rooms.extend(parsed)
+                    action_lbl = "Đã đọc"
+                _reset_room_form()
+                refresh_rooms_box()
+                ctx.append_log(f"{action_lbl} {len(parsed)} phòng từ ảnh phác thảo — bạn rà lại số đo rồi bấm 'Dựng mặt bằng hiện trạng CAD'.")
+
+            ctx.root.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    sketch_btn = ctx.ctk.CTkButton(
+        rm_opts_row,
+        text="Đọc phác thảo",
+        command=on_read_sketch,
+        height=26,
+        width=92,
+        fg_color="#2b6cb0",
+        hover_color="#1d4e89",
+    )
+    sketch_btn.pack(side="right")
+
+    rooms_box = ctx.ctk.CTkTextbox(parent, height=84)
+    rooms_box.pack(fill="x", padx=6, pady=(4, 2))
+
+    editing_room_idx: dict[str, int | None] = {"i": None}
+    room_pick_var = tk.StringVar(value="(Chưa có phòng)")
+    room_pick_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
+    room_pick_row.pack(fill="x", padx=6, pady=(0, 3))
+    room_pick_menu = ctx.ctk.CTkOptionMenu(
+        room_pick_row,
+        variable=room_pick_var,
+        values=["(Chưa có phòng)"],
+        height=26,
+        state="disabled",
+    )
+    room_pick_menu.pack(side="left", fill="x", expand=True, padx=(0, 4))
+
+    def _selected_room_index() -> int | None:
+        val = room_pick_var.get().strip()
+        if not val or val.startswith("("):
+            return None
+        try:
+            idx = int(val.split(".", 1)[0]) - 1
+        except ValueError:
+            return None
+        return idx if 0 <= idx < len(ctx.current_project.rooms) else None
+
+    def _reset_room_form() -> None:
+        editing_room_idx["i"] = None
+        add_room_btn.configure(text="+ Thêm phòng", fg_color="#1f6aa5")
+        rm_name_e.delete(0, "end")
+        rm_len_e.delete(0, "end")
+        rm_wid_e.delete(0, "end")
+        rm_note_e.delete(0, "end")
+
+    def sync_project_fields() -> None:
+        p_name = proj_name_entry.get().strip()
+        if p_name:
+            ctx.current_project.project_name = p_name
+        ctx.current_project.client_name = client_entry.get().strip()
+
+    def refresh_rooms_box() -> None:
+        rooms_box.delete("1.0", "end")
+        if not ctx.current_project.rooms:
+            rooms_box.insert("end", "(Chưa có phòng nào. Nhập thông số hoặc bấm 'Đọc phác thảo'.)\n")
+            room_pick_menu.configure(values=["(Chưa có phòng)"], state="disabled")
+            room_pick_var.set("(Chưa có phòng)")
+        else:
+            total = sum(r.area_m2 for r in ctx.current_project.rooms)
+            pick_labels: list[str] = []
+            for idx, r in enumerate(ctx.current_project.rooms, start=1):
+                note_txt = f" | {r.note}" if r.note else ""
+                pos_txt = f"T{r.wall_mm:.0f}•{r.attach_dir}" if idx > 1 else f"T{r.wall_mm:.0f}"
+                rooms_box.insert(
+                    "end",
+                    f"{idx}. {r.name}: {r.length_mm:.0f}×{r.width_mm:.0f}×{r.height_mm:.0f} ({r.area_m2:.1f}m²) [{pos_txt}]{note_txt}\n",
+                )
+                pick_labels.append(f"{idx}. {r.name}")
+            rooms_box.insert("end", f"→ Tổng: {total:.1f} m² | Ảnh hiện trạng: {len(ctx.current_project.site_photos)} file\n")
+            cur_val = room_pick_var.get()
+            room_pick_menu.configure(values=pick_labels, state="normal")
+            room_pick_var.set(cur_val if cur_val in pick_labels else pick_labels[-1])
+
+    def on_add_room() -> None:
+        edit_i = editing_room_idx["i"]
+        fallback_num = (edit_i + 1) if edit_i is not None else (len(ctx.current_project.rooms) + 1)
+        name = rm_name_e.get().strip() or f"Phòng {fallback_num}"
+        try:
+            length = float(rm_len_e.get().strip())
+            width = float(rm_wid_e.get().strip())
+            height = float(rm_h_e.get().strip() or 3000.0)
+        except ValueError:
+            messagebox.showwarning("Sai định dạng số", "Dài, Rộng, Cao phải là số (đơn vị mm).")
+            return
+        if length <= 0 or width <= 0:
+            messagebox.showwarning("Sai kích thước", "Chiều Dài và Rộng phải lớn hơn 0.")
+            return
+        room_obj = RoomMeasurement(
+            name=name,
+            length_mm=length,
+            width_mm=width,
+            height_mm=height,
+            note=rm_note_e.get().strip(),
+            wall_mm=float(wall_var.get() or 110.0),
+            attach_dir=attach_map.get(attach_var.get(), "RIGHT"),
+            door_edge=attach_map.get(door_edge_var.get(), "BOTTOM"),
+            window_edge=attach_map.get(window_edge_var.get(), "TOP"),
+        )
+        if edit_i is not None and 0 <= edit_i < len(ctx.current_project.rooms):
+            ctx.current_project.rooms[edit_i] = room_obj
+            ctx.append_log(f"Đã cập nhật phòng #{edit_i + 1}: {room_obj.name}.")
+        else:
+            ctx.current_project.rooms.append(room_obj)
+        _reset_room_form()
+        refresh_rooms_box()
+
+    def on_edit_room() -> None:
+        idx = _selected_room_index()
+        if idx is None:
+            messagebox.showinfo("Chưa chọn phòng", "Hãy chọn 1 phòng trong danh sách để sửa.")
+            return
+        r = ctx.current_project.rooms[idx]
+        rm_name_e.delete(0, "end")
+        rm_name_e.insert(0, r.name)
+        rm_len_e.delete(0, "end")
+        rm_len_e.insert(0, f"{r.length_mm:g}")
+        rm_wid_e.delete(0, "end")
+        rm_wid_e.insert(0, f"{r.width_mm:g}")
+        rm_h_e.delete(0, "end")
+        rm_h_e.insert(0, f"{r.height_mm:g}")
+        rm_note_e.delete(0, "end")
+        rm_note_e.insert(0, r.note)
+        wall_var.set("220" if r.wall_mm >= 180 else "110")
+        inv_attach = {v: k for k, v in attach_map.items()}
+        attach_var.set(inv_attach.get(r.attach_dir, "Phải"))
+        door_edge_var.set(inv_attach.get(r.door_edge, "Dưới"))
+        window_edge_var.set(inv_attach.get(r.window_edge, "Trên"))
+        editing_room_idx["i"] = idx
+        add_room_btn.configure(text="Lưu sửa", fg_color="#d97706")
+
+    def on_delete_one_room() -> None:
+        idx = _selected_room_index()
+        if idx is None:
+            messagebox.showinfo("Chưa chọn phòng", "Hãy chọn 1 phòng trong danh sách để xóa.")
+            return
+        removed = ctx.current_project.rooms.pop(idx)
+        _reset_room_form()
+        refresh_rooms_box()
+        ctx.append_log(f"Đã xóa phòng #{idx + 1}: {removed.name}.")
+
+    def on_clear_rooms() -> None:
+        if not ctx.current_project.rooms:
+            return
+        if not messagebox.askyesno("Xóa hết phòng?", f"Xóa toàn bộ {len(ctx.current_project.rooms)} phòng khỏi danh sách?"):
+            return
+        ctx.current_project.rooms.clear()
+        _reset_room_form()
+        refresh_rooms_box()
+
+    def _move_room(delta: int) -> None:
+        idx = _selected_room_index()
+        if idx is None:
+            return
+        new_idx = idx + delta
+        if not (0 <= new_idx < len(ctx.current_project.rooms)):
+            return
+        rooms = ctx.current_project.rooms
+        rooms[idx], rooms[new_idx] = rooms[new_idx], rooms[idx]
+        _reset_room_form()
+        refresh_rooms_box()
+        room_pick_var.set(f"{new_idx + 1}. {rooms[new_idx].name}")
+        ctx.append_log(f"Đã chuyển '{rooms[new_idx].name}' sang vị trí #{new_idx + 1}.")
+
+    ctx.ctk.CTkButton(room_pick_row, text="↑", command=lambda: _move_room(-1), width=28, height=26, fg_color="#3b4252").pack(side="left", padx=1)
+    ctx.ctk.CTkButton(room_pick_row, text="↓", command=lambda: _move_room(1), width=28, height=26, fg_color="#3b4252").pack(side="left", padx=1)
+    ctx.ctk.CTkButton(room_pick_row, text="Sửa", command=on_edit_room, width=48, height=26, fg_color="#d97706", hover_color="#b45309").pack(side="left", padx=2)
+    ctx.ctk.CTkButton(room_pick_row, text="Xóa 1", command=on_delete_one_room, width=52, height=26, fg_color="#8b2635", hover_color="#a83244").pack(side="left", padx=2)
+    ctx.ctk.CTkButton(room_pick_row, text="Xóa hết", command=on_clear_rooms, width=60, height=26, fg_color="#3b4252").pack(side="right", padx=(2, 0))
+
+    def on_import_site_photos() -> None:
+        from tkinter import filedialog
+
+        sync_project_fields()
+        paths = filedialog.askopenfilenames(
+            title="Chọn ảnh hoặc video hiện trạng",
+            filetypes=[
+                ("Ảnh & Video hiện trạng", "*.jpg *.jpeg *.png *.webp *.bmp *.mp4 *.mov *.avi *.mkv *.webm *.m4v"),
+                ("Ảnh", "*.jpg *.jpeg *.png *.webp *.bmp"),
+                ("Video", "*.mp4 *.mov *.avi *.mkv *.webm *.m4v"),
+                ("Tất cả file", "*.*"),
+            ],
+        )
+        if not paths:
+            return
+        photos = [p for p in paths if Path(p).suffix.lower() not in VIDEO_EXTENSIONS]
+        videos = [p for p in paths if Path(p).suffix.lower() in VIDEO_EXTENSIONS]
+        if photos:
+            added = import_site_photos(ctx.current_project, photos, ctx.projects_dir)
+            refresh_rooms_box()
+            ctx.append_log(f"Đã lưu {len(added)} ảnh hiện trạng vào dự án '{ctx.current_project.project_name}'.")
+        if videos:
+            ctx.append_log(f"Đang tách khung hình từ {len(videos)} video hiện trạng...")
+
+            def worker() -> None:
+                results = [import_site_video(ctx.current_project, v, ctx.projects_dir) for v in videos]
+
+                def finish() -> None:
+                    refresh_rooms_box()
+                    for ok, _frames, msg in results:
+                        ctx.append_log(msg)
+                        if not ok:
+                            messagebox.showwarning("Chưa tách được video", msg)
+
+                ctx.root.after(0, finish)
+
+            threading.Thread(target=worker, daemon=True).start()
+
+    def on_save_project() -> None:
+        sync_project_fields()
+        ctx.current_project.concept_notes = ctx.concept_note_box.get("1.0", "end").strip()
+        p_path = save_project(ctx.current_project, ctx.projects_dir)
+        ctx.append_log(f"Đã lưu hồ sơ dự án: {p_path}")
+
+    def _apply_loaded_project(loaded: ProjectData) -> None:
+        ctx.current_project.project_name = loaded.project_name
+        ctx.current_project.client_name = loaded.client_name
+        ctx.current_project.stage = loaded.stage
+        ctx.current_project.brief = loaded.brief
+        ctx.current_project.rooms = loaded.rooms
+        ctx.current_project.site_photos = loaded.site_photos
+        ctx.current_project.concept_notes = loaded.concept_notes
+        proj_name_entry.delete(0, "end")
+        proj_name_entry.insert(0, loaded.project_name)
+        client_entry.delete(0, "end")
+        client_entry.insert(0, loaded.client_name)
+        ctx.concept_note_box.delete("1.0", "end")
+        if loaded.concept_notes:
+            ctx.concept_note_box.insert("1.0", loaded.concept_notes)
+        _reset_room_form()
+        refresh_rooms_box()
+        ctx.refresh_concept_history()
+        concept_count = ctx.restore_concept_state()
+        ctx.refresh_3dnt_tab()
+        photo_note = f", {len(loaded.site_photos)} ảnh" if loaded.site_photos else ""
+        c_note = f", {concept_count} bản Concept" if concept_count else ""
+        ctx.append_log(f"Đã mở dự án: {loaded.project_name} ({len(loaded.rooms)} phòng{photo_note}{c_note}).")
+
+    def on_open_project() -> None:
+        from tkinter import filedialog
+
+        saved = list_projects(ctx.projects_dir)
+        if not saved:
+            path = filedialog.askopenfilename(
+                title="Mở file project.json",
+                filetypes=[("Project JSON", "project.json *.json")],
+            )
+            if path:
+                _apply_loaded_project(load_project(Path(path)))
+            return
+
+        picker = ctx.ctk.CTkToplevel(ctx.root)
+        picker.title("Chọn dự án đã lưu")
+        picker.geometry("430x300")
+        picker.attributes("-topmost", True)
+        ctx.ctk.CTkLabel(picker, text="Danh sách dự án hiện có:", anchor="w").pack(
+            fill="x", padx=14, pady=(12, 4)
+        )
+        proj_labels = {
+            f"{p.project_name} ({len(p.rooms)} phòng • {sum(r.area_m2 for r in p.rooms):.1f} m²)": p
+            for p in saved
+        }
+        pick_var = tk.StringVar(value=next(iter(proj_labels)))
+        ctx.ctk.CTkOptionMenu(picker, variable=pick_var, values=list(proj_labels.keys())).pack(
+            fill="x", padx=14, pady=6
+        )
+
+        def load_selected() -> None:
+            _apply_loaded_project(proj_labels[pick_var.get()])
+            picker.destroy()
+
+        def browse_other() -> None:
+            path = filedialog.askopenfilename(
+                title="Mở file project.json",
+                filetypes=[("Project JSON", "project.json *.json")],
+            )
+            if path:
+                _apply_loaded_project(load_project(Path(path)))
+                picker.destroy()
+
+        brow = ctx.ctk.CTkFrame(picker, fg_color="transparent")
+        brow.pack(fill="x", padx=14, pady=(12, 12))
+        ctx.ctk.CTkButton(brow, text="Mở dự án này", command=load_selected, fg_color="#2d6a4f").pack(
+            side="left", fill="x", expand=True, padx=(0, 6)
+        )
+        ctx.ctk.CTkButton(brow, text="File khác...", command=browse_other, width=96, fg_color="#3b4252").pack(
+            side="right"
+        )
+
+    def on_draw_survey_cad() -> None:
+        sync_project_fields()
+        res = draw_survey_floorplan(
+            ctx.cad,
+            ctx.current_project.rooms,
+            project_name=ctx.current_project.project_name,
+            client_name=ctx.current_project.client_name,
+        )
+        ctx.append_log(res.message)
+        if res.ok:
+            messagebox.showinfo("Đã dựng mặt bằng hiện trạng", res.message)
+        else:
+            messagebox.showwarning("Chưa dựng được mặt bằng", res.message)
+
+    def on_open_site_photos_dir() -> None:
+        import os
+
+        sync_project_fields()
+        photos_dir = project_dir(ctx.current_project.project_name, ctx.projects_dir) / "site_photos"
+        if not photos_dir.is_dir():
+            messagebox.showinfo(
+                "Chưa có ảnh hiện trạng",
+                "Dự án chưa có thư mục site_photos/. Hãy bấm 'Ảnh / Video' để nạp ảnh trước.",
+            )
+            return
+        try:
+            if sys.platform == "win32":
+                os.startfile(str(photos_dir))  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["xdg-open", str(photos_dir)])
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Không mở được thư mục ảnh", str(exc))
+
+    def on_export_survey_report_click() -> None:
+        sync_project_fields()
+        if not ctx.current_project.rooms:
+            messagebox.showwarning("Chưa có phòng", "Hãy thêm ít nhất 1 phòng trước khi xuất phiếu khảo sát.")
+            return
+        md_p, csv_p = export_survey_report(ctx.current_project, ctx.projects_dir)
+        msg = f"Đã xuất phiếu khảo sát hiện trạng:\n- Markdown: {md_p}\n- Excel CSV: {csv_p}"
+        ctx.append_log(msg)
+        messagebox.showinfo("Đã xuất phiếu khảo sát", msg)
+
+    rm_btn_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
+    rm_btn_row.pack(fill="x", padx=6, pady=(2, 4))
+    add_room_btn = ctx.ctk.CTkButton(rm_btn_row, text="+ Thêm phòng", command=on_add_room, width=98, height=28)
+    add_room_btn.pack(side="left", padx=(0, 3))
+    ctx.ctk.CTkButton(rm_btn_row, text="Ảnh/Video", command=on_import_site_photos, width=76, height=28, fg_color="#0f766e").pack(side="left", padx=2)
+    ctx.ctk.CTkButton(rm_btn_row, text="Mở ảnh", command=on_open_site_photos_dir, width=62, height=28, fg_color="#3b4252").pack(side="left", padx=2)
+    ctx.ctk.CTkButton(rm_btn_row, text="Xuất KS", command=on_export_survey_report_click, width=64, height=28, fg_color="#2b6cb0").pack(side="left", padx=2)
+    ctx.ctk.CTkButton(rm_btn_row, text="Mở", command=on_open_project, width=42, height=28, fg_color="#3b4252").pack(side="right", padx=(2, 0))
+    ctx.ctk.CTkButton(rm_btn_row, text="Lưu", command=on_save_project, width=46, height=28, fg_color="#2d6a4f").pack(side="right", padx=2)
+
+    s1_act = ctx.ctk.CTkFrame(parent, fg_color="transparent")
+    s1_act.pack(fill="x", padx=6, pady=(2, 4))
+    ctx.ctk.CTkButton(s1_act, text="Dựng mặt bằng hiện trạng CAD", command=on_draw_survey_cad, height=32).pack(side="left", fill="x", expand=True, padx=(0, 4))
+    ctx.ctk.CTkButton(s1_act, text="Sang Concept →", command=lambda: ctx.workflow_tabs.set("2. Concept"), width=124, height=32, fg_color="#1d4e89").pack(side="right")
+    refresh_rooms_box()
+
+
+    # Register cross-tab hooks on shared context
+    ctx.sync_project_fields = sync_project_fields
+    ctx.on_save_project = on_save_project
