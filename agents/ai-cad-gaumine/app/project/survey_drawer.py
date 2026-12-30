@@ -237,7 +237,7 @@ def draw_survey_floorplan(
     if not cad.is_connected():
         return ActionResult(
             ok=False,
-            message="Chưa kết nối AutoCAD. Hãy mở bản vẽ và bấm 'Kết nối AutoCAD đang mở' ở tab 4. Hồ sơ CAD.",
+            message="Chưa kết nối AutoCAD. Hãy mở bản vẽ và bấm 'Kết nối' trên thanh trên cùng.",
         )
     valid_rooms = [r for r in rooms if r.length_mm > 0 and r.width_mm > 0]
     has_plot = plot is not None and plot.is_set

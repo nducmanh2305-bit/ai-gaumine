@@ -58,11 +58,30 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     def toggle_topmost() -> None:
         root.attributes("-topmost", bool(topmost_var.get()))
 
+    def on_quick_connect() -> None:
+        conn_res = cad.connect()
+        ctx.append_log(conn_res.message)
+        ctx.refresh_state()
+        if not conn_res.ok:
+            messagebox.showwarning("Chưa kết nối được AutoCAD", conn_res.message)
+
     topmost_var = tk.BooleanVar(value=config.always_on_top)
     topmost_sw = ctk.CTkSwitch(
         top_frame, text="Ghim", variable=topmost_var, command=toggle_topmost, width=56
     )
     topmost_sw.pack(side="right", padx=(4, 10), pady=6)
+
+    ctk.CTkButton(
+        top_frame,
+        text="Kết nối",
+        command=on_quick_connect,
+        width=66,
+        height=24,
+        corner_radius=6,
+        fg_color="#0f766e",
+        hover_color="#115e59",
+        font=("", 11, "bold"),
+    ).pack(side="right", padx=(2, 4), pady=6)
 
     # --- Row 2: System Action Bar (3 equal columns, never clips) ---
     sys_frame = ctk.CTkFrame(root, fg_color="transparent")

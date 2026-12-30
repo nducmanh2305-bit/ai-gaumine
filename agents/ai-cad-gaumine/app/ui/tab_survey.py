@@ -667,6 +667,16 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
 
     def on_draw_survey_cad() -> None:
         sync_project_fields()
+        if not ctx.cad.is_connected():
+            conn_res = ctx.cad.connect()
+            ctx.append_log(conn_res.message)
+            ctx.refresh_state()
+            if not conn_res.ok or not ctx.cad.is_connected():
+                messagebox.showwarning(
+                    "Chưa kết nối AutoCAD",
+                    f"{conn_res.message}\n\nHãy mở AutoCAD kèm 1 bản vẽ trống (hoặc bấm 'Mở AutoCAD') rồi thử lại.",
+                )
+                return
         res = draw_survey_floorplan(
             ctx.cad,
             ctx.current_project.rooms,
