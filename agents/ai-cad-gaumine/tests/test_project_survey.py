@@ -527,6 +527,43 @@ class TestProjectSurvey(unittest.TestCase):
         self.assertIn("Khách", s_reno)
         self.assertIn("34.0 m²", s_reno)
 
+    def test_program_layout_prompt_parse_and_draw(self) -> None:
+        from app.project import PlotInfo, build_program_layout_prompt, detect_room_overlaps, parse_sketch_rooms
+
+        plot = PlotInfo(length_mm=20000.0, width_mm=5000.0, target_build_m2=60.0, floors=1, frontage_edge="LEFT")
+        prompt = build_program_layout_prompt(plot, "1 phòng khách, 1 phòng ngủ, 1 khu bếp, 1 WC")
+        self.assertIn("20000 mm", prompt)
+        self.assertIn("5000 mm", prompt)
+        self.assertIn("60.0 m²", prompt)
+        self.assertIn("1 phòng khách, 1 phòng ngủ, 1 khu bếp, 1 WC", prompt)
+
+        fake_reply = """```json
+        {
+          "rooms": [
+            {"name": "Phòng khách", "x_mm": 220, "y_mm": 220, "length_mm": 4500, "width_mm": 4560, "height_mm": 3200, "wall_mm": 220, "door_edge": "LEFT", "window_edge": "LEFT", "note": "cửa đi chính"},
+            {"name": "Bếp", "x_mm": 4940, "y_mm": 220, "length_mm": 3500, "width_mm": 4560, "height_mm": 3200, "wall_mm": 110, "door_edge": "LEFT", "window_edge": "TOP", "note": "cửa sổ"},
+            {"name": "Phòng ngủ", "x_mm": 8550, "y_mm": 220, "length_mm": 3600, "width_mm": 3200, "height_mm": 3200, "wall_mm": 110, "door_edge": "LEFT", "window_edge": "RIGHT", "note": "cửa đi, cửa sổ"},
+            {"name": "WC", "x_mm": 8550, "y_mm": 3530, "length_mm": 2000, "width_mm": 1250, "height_mm": 2800, "wall_mm": 110, "door_edge": "LEFT", "window_edge": "TOP", "note": "cửa đi, hkt 400x400"}
+          ]
+        }
+        ```"""
+        rooms = parse_sketch_rooms(fake_reply)
+        self.assertEqual(len(rooms), 4)
+        self.assertEqual(detect_room_overlaps(rooms), [])
+        for r in rooms:
+            self.assertGreaterEqual(r.x_mm, 0.0)
+            self.assertGreaterEqual(r.y_mm, 0.0)
+            self.assertLessEqual(r.x_mm + r.length_mm, plot.length_mm)
+            self.assertLessEqual(r.y_mm + r.width_mm, plot.width_mm)
+
+        cad = MockCadAdapter()
+        cad.connect()
+        res = draw_survey_floorplan(cad, rooms, project_name="Nhà dân 100m2", client_name="Gau", plot=plot)
+        self.assertTrue(res.ok)
+        self.assertTrue(res.data["plot_drawn"])
+        self.assertEqual(res.data["room_count"], 4)
+        self.assertTrue(res.data["schedule_table_added"])
+
 
 if __name__ == "__main__":
     unittest.main()

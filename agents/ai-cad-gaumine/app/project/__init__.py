@@ -13,6 +13,7 @@ from .models import (
 from .sketch_markup import MarkupStroke, render_markup_png, save_markup_to_project
 from .sketch_parser import (
     build_land_title_prompt,
+    build_program_layout_prompt,
     build_sketch_prompt,
     encode_image_file_b64,
     load_document_for_vision,
@@ -48,6 +49,7 @@ __all__ = [
     "VIDEO_EXTENSIONS",
     "build_concept_handoff_summary",
     "build_land_title_prompt",
+    "build_program_layout_prompt",
     "build_sketch_prompt",
     "check_drawing_against_iso",
     "compute_room_positions",

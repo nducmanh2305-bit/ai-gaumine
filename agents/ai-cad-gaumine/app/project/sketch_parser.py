@@ -321,3 +321,36 @@ def parse_land_title(raw_text: str) -> PlotInfo | None:
             note=note,
         )
     return None
+
+
+def build_program_layout_prompt(plot: PlotInfo, brief: str) -> str:
+    """Build a crisp Vietnamese prompt asking AI to propose a non-overlapping (x_mm, y_mm) floorplan."""
+    target_m2 = plot.target_build_m2 if plot.target_build_m2 > 0 else plot.max_build_m2
+    note_part = f"\n- Ghi chú khu đất: {plot.note}" if plot.note else ""
+    return (
+        "Bạn là kiến trúc sư thiết kế nhà dân Việt Nam. Hãy đề xuất MẶT BẰNG CÔNG NĂNG SƠ BỘ "
+        "dạng tọa độ (x_mm, y_mm) cho công trình XÂY MỚI (KHÔNG chạy tool CAD, để actions=[]).\n"
+        f"- Khu đất chữ nhật: Dài {plot.length_mm:.0f} mm × Rộng {plot.width_mm:.0f} mm = {plot.area_m2:.1f} m²\n"
+        f"- Diện tích xây dựng mục tiêu (tầng 1): ≈ {target_m2:.1f} m² "
+        f"(tối đa QCVN 01:2021: {plot.max_build_m2:.1f} m² / {plot.max_coverage_pct:.0f}%)\n"
+        f"- Số tầng: {max(1, plot.floors)} | Cạnh mặt tiền: {plot.frontage_edge}"
+        f"{note_part}\n"
+        f"- Yêu cầu công năng: {brief.strip()}\n\n"
+        "QUY TẮC BẮT BUỘC:\n"
+        "1. Mọi phòng nằm lọt trong khung đất (0 <= x_mm, x_mm + length_mm <= "
+        f"{plot.length_mm:.0f}; 0 <= y_mm, y_mm + width_mm <= {plot.width_mm:.0f}).\n"
+        "2. Tuyệt đối KHÔNG chồng lấn phòng (2 phòng liền kề cách nhau đúng độ dày tường 110 hoặc 220 mm).\n"
+        "3. Bố trí hợp lý: Phòng khách gần mặt tiền, Bếp nối Khách, WC cạnh Bếp để chung hộp kỹ thuật (ghi 'hkt'), "
+        "Phòng ngủ yên tĩnh có cửa sổ.\n"
+        "Trong trường 'reasoning', BẮT BUỘC trả về đúng 1 khối JSON:\n"
+        "```json\n"
+        "{\n"
+        '  "rooms": [\n'
+        '    {"name": "Phòng khách", "x_mm": 220, "y_mm": 220, "length_mm": 4500, "width_mm": 4560, "height_mm": 3200, "wall_mm": 220, "door_edge": "LEFT", "window_edge": "LEFT", "note": "cửa đi chính, cửa sổ"},\n'
+        '    {"name": "Bếp", "x_mm": 4940, "y_mm": 220, "length_mm": 3500, "width_mm": 4560, "height_mm": 3200, "wall_mm": 110, "door_edge": "LEFT", "window_edge": "TOP", "note": "cửa sổ"},\n'
+        '    {"name": "Phòng ngủ", "x_mm": 8550, "y_mm": 220, "length_mm": 3600, "width_mm": 3200, "height_mm": 3200, "wall_mm": 110, "door_edge": "LEFT", "window_edge": "RIGHT", "note": "cửa đi, cửa sổ"},\n'
+        '    {"name": "WC", "x_mm": 8550, "y_mm": 3530, "length_mm": 2000, "width_mm": 1250, "height_mm": 2800, "wall_mm": 110, "door_edge": "LEFT", "window_edge": "TOP", "note": "cửa đi, hkt 400x400"}\n'
+        "  ]\n"
+        "}\n"
+        "```"
+    )

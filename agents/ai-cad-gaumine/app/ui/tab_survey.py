@@ -18,6 +18,7 @@ from app.project import (
     VIDEO_EXTENSIONS,
     build_concept_handoff_summary,
     build_land_title_prompt,
+    build_program_layout_prompt,
     build_sketch_prompt,
     detect_room_overlaps,
     draw_survey_floorplan,
@@ -64,6 +65,8 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         rm_opts_w = _ui_refs.get("rm_opts_row")
         rm_pick_w = _ui_refs.get("room_pick_row")
         add_rm_w = _ui_refs.get("add_room_btn")
+        ai_lay_w = _ui_refs.get("ai_layout_btn")
+        imp_w = _ui_refs.get("import_photos_btn")
         draw_btn_w = _ui_refs.get("draw_cad_btn")
         if is_new:
             plot_row.pack(fill="x", padx=6, pady=(2, 2), after=mode_row)
@@ -75,6 +78,11 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
                 rm_pick_w.pack_forget()
             if add_rm_w is not None:
                 add_rm_w.pack_forget()
+            if ai_lay_w is not None:
+                pack_kw = {"side": "left", "padx": (0, 3)}
+                if imp_w is not None:
+                    pack_kw["before"] = imp_w
+                ai_lay_w.pack(**pack_kw)
             if draw_btn_w is not None:
                 draw_btn_w.configure(text="Dựng ranh đất CAD")
         else:
@@ -86,8 +94,13 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
                 rm_opts_w.pack(fill="x", padx=6, pady=(2, 2), after=rm_row_w)
             if rm_pick_w is not None and rooms_box_w is not None:
                 rm_pick_w.pack(fill="x", padx=6, pady=(0, 3), after=rooms_box_w)
+            if ai_lay_w is not None:
+                ai_lay_w.pack_forget()
             if add_rm_w is not None:
-                add_rm_w.pack(side="left", padx=(0, 3))
+                pack_kw = {"side": "left", "padx": (0, 3)}
+                if imp_w is not None:
+                    pack_kw["before"] = imp_w
+                add_rm_w.pack(**pack_kw)
             if draw_btn_w is not None:
                 draw_btn_w.configure(text="Dựng mặt bằng CAD")
         # Refresh summary text lazily once rooms_box exists
@@ -417,6 +430,15 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
                     rooms_box.insert("end", f"Ghi chú đất: {p.note}\n")
             else:
                 rooms_box.insert("end", "(Chưa có số đo đất. Nhập Dài × Rộng hoặc bấm 'Check'.)\n")
+            if ctx.current_project.rooms:
+                total = sum(r.area_m2 for r in ctx.current_project.rooms)
+                rooms_box.insert("end", f"MB gợi ý ({len(ctx.current_project.rooms)} phòng, {total:.1f} m²):\n")
+                for idx, r in enumerate(ctx.current_project.rooms, start=1):
+                    rooms_box.insert("end", f"  {idx}. {r.name}: {r.length_mm / 1000.0:.2f}×{r.width_mm / 1000.0:.2f}m ({r.area_m2:.1f}m²)\n")
+                overlaps = detect_room_overlaps(ctx.current_project.rooms)
+                if overlaps:
+                    pair_txt = ", ".join(f"{a} ↔ {b}" for a, b in overlaps[:3])
+                    rooms_box.insert("end", f"⚠ Chồng lấn phòng: {pair_txt}\n")
             rooms_box.insert("end", f"→ File đính kèm hiện trạng: {len(ctx.current_project.site_photos)} file\n")
             return
 
@@ -732,11 +754,108 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         ctx.append_log(msg)
         messagebox.showinfo("Đã xuất file", msg)
 
+    def on_ai_suggest_layout() -> None:
+        sync_project_fields()
+        plot = ctx.current_project.plot
+        if not plot.is_set:
+            messagebox.showinfo(
+                "Chưa có số đo đất",
+                "Hãy nhập Dài × Rộng đất (mm) hoặc bấm 'Check' Sổ đỏ trước khi dùng AI gợi ý MB.",
+            )
+            return
+
+        dlg = ctx.ctk.CTkToplevel(ctx.root)
+        dlg.title("AI gợi ý mặt bằng (Xây mới)")
+        dlg.geometry("460x210")
+        dlg.attributes("-topmost", True)
+        target_m2 = plot.target_build_m2 if plot.target_build_m2 > 0 else plot.max_build_m2
+        ctx.ctk.CTkLabel(
+            dlg,
+            text=(
+                f"Đất: {plot.length_mm / 1000.0:.2f}×{plot.width_mm / 1000.0:.2f}m = {plot.area_m2:.1f} m² "
+                f"| XD mục tiêu: {target_m2:.1f} m² | {max(1, plot.floors)} tầng"
+            ),
+            anchor="w",
+            text_color="#94a3b8",
+            font=("", 11),
+        ).pack(fill="x", padx=14, pady=(12, 4))
+        ctx.ctk.CTkLabel(dlg, text="Yêu cầu công năng (phòng cần bố trí):", anchor="w").pack(
+            fill="x", padx=14, pady=(2, 2)
+        )
+        brief_box = ctx.ctk.CTkTextbox(dlg, height=64)
+        brief_box.pack(fill="x", padx=14, pady=(0, 8))
+        brief_box.insert("1.0", "1 phòng khách, 1 phòng ngủ, 1 khu bếp, 1 WC")
+
+        def _submit() -> None:
+            brief = brief_box.get("1.0", "end").strip()
+            if not brief:
+                messagebox.showwarning("Thiếu yêu cầu", "Hãy nhập công năng cần bố trí.", parent=dlg)
+                return
+            dlg.destroy()
+            if ctx.current_project.rooms and not messagebox.askyesno(
+                "Thay thế mặt bằng gợi ý?",
+                f"Đang có {len(ctx.current_project.rooms)} phòng gợi ý. Thay thế bằng phương án AI mới?",
+            ):
+                return
+            ai_layout_btn.configure(state="disabled", text="Đang gợi ý...")
+            ctx.append_log(f"Đang yêu cầu AI gợi ý MB trên đất {plot.area_m2:.1f} m²: {brief}")
+            cur_state = ctx.cad.get_drawing_state() if ctx.cad.is_connected() else None
+            prompt_text = build_program_layout_prompt(plot, brief)
+
+            def worker() -> None:
+                plan = ctx.executor.plan(prompt_text, drawing_state=cur_state)
+
+                def finish() -> None:
+                    ai_layout_btn.configure(state="normal", text="AI gợi ý")
+                    rooms = parse_sketch_rooms(plan.reasoning)
+                    if not rooms:
+                        msg = (
+                            "AI chưa trả được danh sách phòng hợp lệ. "
+                            "Hãy kiểm tra Cài đặt AI hoặc thử mô tả công năng rõ hơn."
+                        )
+                        ctx.append_log(msg)
+                        messagebox.showwarning("Chưa gợi ý được MB", msg)
+                        return
+                    ctx.current_project.rooms = rooms
+                    refresh_rooms_box()
+                    total = sum(r.area_m2 for r in rooms)
+                    overlaps = detect_room_overlaps(rooms)
+                    info = f"AI đã gợi ý {len(rooms)} phòng ({total:.1f} m² trên đất {plot.area_m2:.1f} m²)."
+                    if overlaps:
+                        pair_txt = ", ".join(f"{a} ↔ {b}" for a, b in overlaps[:3])
+                        info += f"\n⚠ Cảnh báo chồng lấn: {pair_txt}"
+                    ctx.append_log(info)
+                    messagebox.showinfo(
+                        "Đã gợi ý mặt bằng",
+                        info + "\n\nBạn có thể bấm 'Vẽ tay' để xem/ghi chú hoặc 'Dựng ranh đất CAD' để vẽ lên AutoCAD.",
+                    )
+
+                ctx.root.after(0, finish)
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        btn_row = ctx.ctk.CTkFrame(dlg, fg_color="transparent")
+        btn_row.pack(fill="x", padx=14, pady=(0, 10))
+        ctx.ctk.CTkButton(btn_row, text="Gợi ý MB", command=_submit, fg_color="#6b46c1", hover_color="#553c9a").pack(
+            side="left", fill="x", expand=True, padx=(0, 6)
+        )
+        ctx.ctk.CTkButton(btn_row, text="Hủy", command=dlg.destroy, width=72, fg_color="#3b4252").pack(side="right")
+
     rm_btn_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
     rm_btn_row.pack(fill="x", padx=6, pady=(2, 4))
+    ai_layout_btn = ctx.ctk.CTkButton(
+        rm_btn_row,
+        text="AI gợi ý",
+        command=on_ai_suggest_layout,
+        width=84,
+        height=28,
+        fg_color="#6b46c1",
+        hover_color="#553c9a",
+    )
     add_room_btn = ctx.ctk.CTkButton(rm_btn_row, text="+ Thêm phòng", command=on_add_room, width=96, height=28)
     add_room_btn.pack(side="left", padx=(0, 3))
-    ctx.ctk.CTkButton(rm_btn_row, text="+ Hiện trạng", command=on_import_site_photos, width=88, height=28, fg_color="#0f766e").pack(side="left", padx=2)
+    import_photos_btn = ctx.ctk.CTkButton(rm_btn_row, text="+ Hiện trạng", command=on_import_site_photos, width=88, height=28, fg_color="#0f766e")
+    import_photos_btn.pack(side="left", padx=2)
     ctx.ctk.CTkButton(rm_btn_row, text="Mở file", command=on_open_site_photos_dir, width=58, height=28, fg_color="#3b4252").pack(side="left", padx=2)
     ctx.ctk.CTkButton(rm_btn_row, text="Xuất file", command=on_export_survey_report_click, width=64, height=28, fg_color="#2b6cb0").pack(side="left", padx=2)
     ctx.ctk.CTkButton(rm_btn_row, text="Mở", command=on_open_project, width=42, height=28, fg_color="#3b4252").pack(side="right", padx=(2, 0))
@@ -922,6 +1041,8 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
             "rooms_box": rooms_box,
             "room_pick_row": room_pick_row,
             "add_room_btn": add_room_btn,
+            "ai_layout_btn": ai_layout_btn,
+            "import_photos_btn": import_photos_btn,
             "draw_cad_btn": draw_cad_btn,
             "refresh_rooms_box_ref": refresh_rooms_box,
         }
