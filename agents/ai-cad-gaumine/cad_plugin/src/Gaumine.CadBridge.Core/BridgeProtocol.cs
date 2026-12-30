@@ -13,10 +13,19 @@ public static class BridgeConstants
         "cad.sum_lengths_by_layer",
     };
 
+    public static readonly HashSet<string> AllowedWriteMethods = new(StringComparer.Ordinal)
+    {
+        "cad.ensure_layer",
+        "cad.add_line",
+        "cad.add_polyline",
+        "cad.add_text",
+    };
+
     // JSON-RPC error codes
     public const int ErrParseError = -32700;
     public const int ErrInvalidRequest = -32600;
     public const int ErrMethodNotFound = -32601;
+    public const int ErrInvalidParams = -32602;
     public const int ErrReadOnlyV0 = -32010;
     public const int ErrProtocolMismatch = -32011;
     public const int ErrSessionMismatch = -32012;
@@ -77,7 +86,16 @@ public sealed record PingResult(
     string? DocumentId,
     int ProcessId,
     string AcadVersion,
-    bool ReadOnly
+    bool ReadOnly,
+    string BridgeLevel = "L0"
+);
+
+public sealed record WriteActionResult(
+    string SessionId,
+    string DocumentId,
+    bool Ok,
+    string Message,
+    string? Handle = null
 );
 
 public sealed record DrawingStateResult(
@@ -144,4 +162,28 @@ public interface ICadReadProvider
     DrawingStateResult GetDrawingState(string expectedDocumentId);
     BlockCountResult CountBlocks(string expectedDocumentId, string? blockNameFilter);
     LengthSummaryResult SumLengthsByLayer(string expectedDocumentId, string? layerFilter);
+}
+
+/// <summary>
+/// Typed, atomic L1 write operations bound strictly to the expected document_id.
+/// No raw command execution is permitted at L1.
+/// </summary>
+public interface ICadWriteProvider
+{
+    WriteActionResult EnsureLayer(string expectedDocumentId, string name, int colorIndex, bool setActive);
+    WriteActionResult AddLine(string expectedDocumentId, double x1, double y1, double x2, double y2, string? layer);
+    WriteActionResult AddPolyline(
+        string expectedDocumentId,
+        IReadOnlyList<(double X, double Y)> points,
+        bool closed,
+        double constantWidth,
+        string? layer);
+    WriteActionResult AddText(
+        string expectedDocumentId,
+        string text,
+        double x,
+        double y,
+        double height,
+        string? layer,
+        double rotationDeg);
 }

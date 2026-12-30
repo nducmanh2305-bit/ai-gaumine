@@ -36,16 +36,17 @@ public sealed class BridgeExtensionApp : IExtensionApplication
     {
         try
         {
-            LogInit($"Initialize() V3 started. SyncCtxNull={System.Threading.SynchronizationContext.Current is null}");
+            LogInit($"Initialize() V4 L1 started. SyncCtxNull={System.Threading.SynchronizationContext.Current is null}");
             _uiDispatcher = new IdleUiThreadDispatcher(Environment.CurrentManagedThreadId);
             var provider = new AutoCadReadProvider(_uiDispatcher);
-            _server = new NamedPipeBridgeServer(provider);
+            var writeProvider = new AutoCadWriteProvider(provider, _uiDispatcher);
+            _server = new NamedPipeBridgeServer(provider, writeProvider);
             _server.Start();
-            LogInit($"Initialize() V3 OK. Pipe={_server.PipeName}");
+            LogInit($"Initialize() V4 L1 OK. Pipe={_server.PipeName}");
             try
             {
                 Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument?
-                    .Editor.WriteMessage($"\n[GAUMINE IPC V3] Da nap thanh cong! Pipe: {_server.PipeName}\n");
+                    .Editor.WriteMessage($"\n[GAUMINE IPC V4 L1] Da nap thanh cong! Pipe: {_server.PipeName}\n");
             }
             catch { /* no active document yet */ }
         }

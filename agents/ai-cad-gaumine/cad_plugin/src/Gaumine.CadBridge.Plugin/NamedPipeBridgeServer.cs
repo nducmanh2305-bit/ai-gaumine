@@ -20,10 +20,10 @@ public sealed class NamedPipeBridgeServer : IDisposable
     private readonly ManualResetEventSlim _firstPipeReady = new(false);
     private Task? _listenTask;
 
-    public NamedPipeBridgeServer(ICadReadProvider provider)
+    public NamedPipeBridgeServer(ICadReadProvider provider, ICadWriteProvider? writeProvider = null)
     {
         _provider = provider;
-        _dispatcher = new BridgeDispatcher(provider);
+        _dispatcher = new BridgeDispatcher(provider, writeProvider);
         _pipeName = $"gaumine-cad-v1-{provider.ProcessId}-{provider.SessionId[..8]}";
         var dir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

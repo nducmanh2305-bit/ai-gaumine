@@ -42,6 +42,15 @@ ALLOWED_IPC_METHODS: frozenset[str] = frozenset(
     }
 )
 
+ALLOWED_L1_WRITE_METHODS: frozenset[str] = frozenset(
+    {
+        "cad.ensure_layer",
+        "cad.add_line",
+        "cad.add_polyline",
+        "cad.add_text",
+    }
+)
+
 # Autodesk AutoCAD INSUNITS standard mapping (raw code -> (label, factor_to_mm | None))
 INSUNITS_MAP: dict[int, tuple[str, float | None]] = {
     0: ("Unitless", None),
@@ -323,6 +332,7 @@ class DotNetIpcCadAdapter(CadAdapter):
         transport: PipeTransport | None = None,
         timeouts: dict[str, float] | None = None,
         strict_units: bool = True,
+        allow_l1_write: bool = False,
     ) -> None:
         self._pipe_name = pipe_name
         self._transport: PipeTransport = transport or WindowsNamedPipeTransport()
@@ -330,14 +340,20 @@ class DotNetIpcCadAdapter(CadAdapter):
         if timeouts:
             self._timeouts.update(timeouts)
         self._strict_units = strict_units
+        self._allow_l1_write = allow_l1_write
 
         self._connected = False
         self._session_id: str | None = None
         self._document_id: str | None = None
         self._process_id: int | None = None
         self._acad_version: str = ""
+        self._bridge_level: str = "L0"
         self._last_unit_info: UnitMetadata = resolve_unit_metadata(None)
         self._last_error: str = ""
+
+    @property
+    def bridge_level(self) -> str:
+        return self._bridge_level
 
     @property
     def session_id(self) -> str | None:
@@ -379,7 +395,15 @@ class DotNetIpcCadAdapter(CadAdapter):
         params: dict[str, Any] | None = None,
         require_doc_id: bool = True,
     ) -> dict[str, Any]:
-        if method not in ALLOWED_IPC_METHODS:
+        allowed = (
+            method in ALLOWED_IPC_METHODS
+            or (
+                self._allow_l1_write
+                and self._bridge_level == "L1"
+                and method in ALLOWED_L1_WRITE_METHODS
+            )
+        )
+        if not allowed:
             raise IpcBridgeError(
                 "READ_ONLY_V0",
                 f"Lệnh '{method}' không nằm trong danh sách L0 được phép.",
@@ -490,13 +514,16 @@ class DotNetIpcCadAdapter(CadAdapter):
             self._session_id = None
             self._document_id = None
             result = self._call_rpc("cad.ping", {}, require_doc_id=False)
-            if not result.get("read_only", False):
+            is_read_only = bool(result.get("read_only", False))
+            server_level = str(result.get("bridge_level", "L0")).upper()
+            if not is_read_only and not (self._allow_l1_write and server_level == "L1"):
                 self._transport.close()
                 return ActionResult(
                     ok=False,
                     message="[UNSAFE_SERVER] Plugin C# không ở chế độ read_only L0.",
                     data={"code": "UNSAFE_SERVER"},
                 )
+            self._bridge_level = "L1" if (self._allow_l1_write and server_level == "L1") else "L0"
             session_id = self._require_non_empty_str(
                 result.get("session_id"), "INVALID_HANDSHAKE", "session_id"
             )
@@ -628,12 +655,37 @@ class DotNetIpcCadAdapter(CadAdapter):
         meta, raw_items = self.sum_lengths_by_layer_raw(layer_filter=layer_filter)
         return normalize_lengths_to_mm(raw_items, meta)
 
-    # --- Blocked / Unsupported Methods (NO COM fallback, NO fake success) ---
+    # --- L1 Typed Atomic Write Methods (only when allow_l1_write=True and server is L1) ---
+
+    def _call_l1_write(self, method: str, params: dict[str, Any], method_label: str) -> ActionResult:
+        if not (self._allow_l1_write and self._bridge_level == "L1"):
+            return self._reject("READ_ONLY_V0", method_label, "IPC V0 chỉ cho phép đọc L0.")
+        try:
+            res = self._call_rpc(method, params, require_doc_id=True)
+            return ActionResult(
+                ok=bool(res.get("ok", True)),
+                message=str(res.get("message", f"Đã thực thi {method} (IPC L1).")),
+                data={
+                    "handle": res.get("handle"),
+                    "bridge_level": "L1",
+                    "document_id": res.get("document_id"),
+                },
+            )
+        except IpcBridgeError as exc:
+            return ActionResult(
+                ok=False,
+                message=f"[{exc.code}] {exc}",
+                data={"code": exc.code, "bridge_level": "L1"},
+            )
 
     def ensure_layer(
         self, name: str, color_index: int = 7, set_active: bool = True
     ) -> ActionResult:
-        return self._reject("READ_ONLY_V0", "ensure_layer", "IPC V0 chỉ cho phép đọc L0.")
+        return self._call_l1_write(
+            "cad.ensure_layer",
+            {"name": name, "color_index": int(color_index), "set_active": bool(set_active)},
+            "ensure_layer",
+        )
 
     def set_selection_layer(self, layer_name: str) -> ActionResult:
         return self._reject("READ_ONLY_V0", "set_selection_layer", "IPC V0 cấm thao tác ghi L3.")
@@ -641,7 +693,15 @@ class DotNetIpcCadAdapter(CadAdapter):
     def add_line(
         self, start: Point2D, end: Point2D, layer: str | None = None
     ) -> ActionResult:
-        return self._reject("READ_ONLY_V0", "add_line", "IPC V0 chỉ cho phép đọc L0.")
+        return self._call_l1_write(
+            "cad.add_line",
+            {
+                "start": [float(start[0]), float(start[1])],
+                "end": [float(end[0]), float(end[1])],
+                "layer": layer,
+            },
+            "add_line",
+        )
 
     def add_polyline(
         self,
@@ -651,7 +711,16 @@ class DotNetIpcCadAdapter(CadAdapter):
         constant_width: float | None = None,
         linetype: str | None = None,
     ) -> ActionResult:
-        return self._reject("READ_ONLY_V0", "add_polyline", "IPC V0 chỉ cho phép đọc L0.")
+        return self._call_l1_write(
+            "cad.add_polyline",
+            {
+                "points": [[float(p[0]), float(p[1])] for p in points],
+                "closed": bool(closed),
+                "constant_width": float(constant_width or 0.0),
+                "layer": layer,
+            },
+            "add_polyline",
+        )
 
     def add_rectangle(
         self, corner1: Point2D, width: float, height: float, layer: str | None = None
@@ -670,7 +739,16 @@ class DotNetIpcCadAdapter(CadAdapter):
         height: float = 150.0,
         layer: str | None = None,
     ) -> ActionResult:
-        return self._reject("READ_ONLY_V0", "add_text", "IPC V0 chỉ cho phép đọc L0.")
+        return self._call_l1_write(
+            "cad.add_text",
+            {
+                "text": text,
+                "position": [float(position[0]), float(position[1])],
+                "height": float(height),
+                "layer": layer,
+            },
+            "add_text",
+        )
 
     def add_dim_aligned(
         self,
@@ -739,11 +817,12 @@ def try_connect_latest_ipc(
     discovery_dir: Path | None = None,
     transport_factory: Any | None = None,
     timeouts: dict[str, float] | None = None,
+    allow_l1_write: bool = True,
 ) -> DotNetIpcCadAdapter | None:
     """Best-effort auto-discovery of the newest live Gaumine IPC session.
 
-    Returns a connected read-only L0 adapter, or ``None`` if no live plugin
-    session is reachable. Never falls back to COM internally.
+    Returns a connected adapter (L0 or L1 depending on server), or ``None`` if
+    no live plugin session is reachable. Never falls back to COM internally.
     """
     base_dir = discovery_dir
     if base_dir is None:
@@ -773,6 +852,7 @@ def try_connect_latest_ipc(
             pipe_name=pipe_name,
             transport=transport,
             timeouts=eff_timeouts,
+            allow_l1_write=allow_l1_write,
         )
         try:
             res = adapter.connect()

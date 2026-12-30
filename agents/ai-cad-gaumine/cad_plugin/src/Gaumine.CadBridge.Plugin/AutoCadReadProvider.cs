@@ -192,7 +192,7 @@ public sealed class AutoCadReadProvider : ICadReadProvider
         return _docIds.GetValue(doc, _ => new StrongBox<string>(Guid.NewGuid().ToString("N"))).Value!;
     }
 
-    private Document RequireActiveDocument(string expectedDocumentId, out string actualDocId)
+    internal Document RequireActiveDocument(string expectedDocumentId, out string actualDocId)
     {
         if (string.IsNullOrWhiteSpace(expectedDocumentId))
         {
