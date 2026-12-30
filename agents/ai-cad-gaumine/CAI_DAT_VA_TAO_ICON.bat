@@ -22,13 +22,17 @@ if errorlevel 1 (
 )
 
 echo [3/3] Dang tao loi tat ngoai Desktop...
-set "DESKTOP=%USERPROFILE%\Desktop"
-set "SHORTCUT=%DESKTOP%\AI CAD Gaumine.bat"
-(
-    echo @echo off
-    echo cd /d "%~dp0"
-    echo start "" ".venv\Scripts\pythonw.exe" -m app.main
-) > "%SHORTCUT%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0create_desktop_shortcut.ps1"
+if errorlevel 1 (
+    set "DESKTOP=%USERPROFILE%\Desktop"
+    if exist "%USERPROFILE%\OneDrive\Desktop" set "DESKTOP=%USERPROFILE%\OneDrive\Desktop"
+    set "SHORTCUT=!DESKTOP!\AI CAD Gaumine.bat"
+    (
+        echo @echo off
+        echo cd /d "%~dp0"
+        echo start "" ".venv\Scripts\pythonw.exe" -m app.main
+    ) > "%DESKTOP%\AI CAD Gaumine.bat"
+)
 
 echo HOAN TAT! Da tao icon "AI CAD Gaumine" ngoai Desktop.
 start "" ".venv\Scripts\pythonw.exe" -m app.main
