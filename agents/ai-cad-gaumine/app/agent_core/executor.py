@@ -33,10 +33,39 @@ class PlanResult:
 class AgentExecutor:
     """Coordinates planning (LLM/fallback) and safe execution on CadAdapter."""
 
-    def __init__(self, cad: CadAdapter, config: AppConfig) -> None:
+    def __init__(
+        self,
+        cad: CadAdapter,
+        config: AppConfig,
+        ipc_read_adapter: CadAdapter | None = None,
+    ) -> None:
         self._cad = cad
         self._config = config
+        self._ipc_read = ipc_read_adapter
         self._llm = LLMClient(config)
+
+    def _read_with_ipc_fallback(self, fn: Any) -> tuple[Any, str]:
+        """Try read-only L0 IPC first when available; fall back to default adapter."""
+        ipc = self._ipc_read
+        transient = False
+        if ipc is None and type(self._cad).__name__ == "Win32ComCadAdapter":
+            from app.cad_bridge.dotnet_ipc import try_connect_latest_ipc
+
+            ipc = try_connect_latest_ipc()
+            transient = ipc is not None
+        if ipc is not None:
+            try:
+                return fn(ipc), "dotnet_ipc"
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                if transient:
+                    try:
+                        ipc.disconnect()
+                    except Exception:  # noqa: BLE001
+                        pass
+        return fn(self._cad), "com"
+
 
     def plan(
         self,
@@ -123,24 +152,35 @@ class AgentExecutor:
                 layer=args.get("layer"),
             )
         if tool == "count_blocks":
-            blocks = self._cad.count_blocks(args.get("block_name_filter"))
+            block_filter = args.get("block_name_filter")
+            blocks, backend = self._read_with_ipc_fallback(
+                lambda a: a.count_blocks(block_filter)
+            )
             total_blocks = sum(b.count for b in blocks)
+            badge = " [IPC L0]" if backend == "dotnet_ipc" else ""
             lines = [f"- {b.name}: {b.count}" for b in blocks] or ["(Không có Block nào)"]
             return ActionResult(
                 ok=True,
-                message=f"Thống kê Block ({len(blocks)} loại, tổng {total_blocks} block):\n"
+                message=f"Thống kê Block{badge} ({len(blocks)} loại, tổng {total_blocks} block):\n"
                 + "\n".join(lines),
-                data={"blocks": [{"name": b.name, "count": b.count} for b in blocks]},
+                data={
+                    "blocks": [{"name": b.name, "count": b.count} for b in blocks],
+                    "read_backend": backend,
+                },
             )
         if tool == "sum_lengths_by_layer":
-            lengths = self._cad.sum_lengths_by_layer(args.get("layer_filter"))
+            layer_filter = args.get("layer_filter")
+            lengths, backend = self._read_with_ipc_fallback(
+                lambda a: a.sum_lengths_by_layer(layer_filter)
+            )
+            badge = " [IPC L0]" if backend == "dotnet_ipc" else ""
             lines = [
                 f"- {s.layer}: {s.entity_count} nét | {s.total_length:,.1f} mm ({s.total_length / 1000.0:,.2f} m)"
                 for s in lengths
             ] or ["(Không có Line/Polyline nào)"]
             return ActionResult(
                 ok=True,
-                message="Độ dài:\n" + "\n".join(lines),
+                message=f"Độ dài{badge}:\n" + "\n".join(lines),
                 data={
                     "lengths": [
                         {
@@ -149,7 +189,8 @@ class AgentExecutor:
                             "total_length": s.total_length,
                         }
                         for s in lengths
-                    ]
+                    ],
+                    "read_backend": backend,
                 },
             )
         if tool == "export_takeoff_csv":
@@ -215,9 +256,13 @@ class AgentExecutor:
             out_path = export_dir / Path(filename).name
             json_path = export_dir / "AI_GAUMINE_CAD_LATEST.json"
 
-            state = self._cad.get_drawing_state()
-            blocks = self._cad.count_blocks()
-            lengths = self._cad.sum_lengths_by_layer()
+            (state, blocks, lengths), backend = self._read_with_ipc_fallback(
+                lambda a: (
+                    a.get_drawing_state(),
+                    a.count_blocks(),
+                    a.sum_lengths_by_layer(),
+                )
+            )
 
             with out_path.open("w", newline="", encoding="utf-8-sig") as f:
                 writer = csv.writer(f)
@@ -239,6 +284,7 @@ class AgentExecutor:
 
             payload = {
                 "source": "AI_CAD_GAUMINE",
+                "read_backend": backend,
                 "drawing_name": state.drawing_name,
                 "active_layer": state.active_layer,
                 "exported_at": datetime.now(timezone.utc).isoformat(),
@@ -281,6 +327,7 @@ class AgentExecutor:
                 ),
             )
 
+        ipc_note = " [IPC L0]" if backend == "dotnet_ipc" else ""
         drive_note = (
             " (đồng bộ Google Drive AI_GAUMINE)"
             if self._config.drive_root is not None and not self._config.export_dir.strip()
@@ -289,8 +336,12 @@ class AgentExecutor:
         return ActionResult(
             ok=True,
             message=(
-                f"Đã xuất CSV & JSON{drive_note} ({len(blocks)} loại block, {len(lengths)} layer):\n"
+                f"Đã xuất CSV & JSON{ipc_note}{drive_note} ({len(blocks)} loại block, {len(lengths)} layer):\n"
                 f"- {out_path}\n- {json_path}"
             ),
-            data={"path": str(out_path), "json_path": str(json_path)},
+            data={
+                "path": str(out_path),
+                "json_path": str(json_path),
+                "read_backend": backend,
+            },
         )

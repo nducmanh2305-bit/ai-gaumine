@@ -9,12 +9,14 @@ units strictly rejected), and NEVER falls back to COM or fakes write success.
 from __future__ import annotations
 
 import json
+import os
 import queue
 import sys
 import threading
 import time
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
 
 from app.cad_bridge.base import (
@@ -731,3 +733,56 @@ class DotNetIpcCadAdapter(CadAdapter):
             "activate_document",
             "IPC V0 không tự chuyển tab; hãy chuyển tab thủ công trong AutoCAD.",
         )
+
+
+def try_connect_latest_ipc(
+    discovery_dir: Path | None = None,
+    transport_factory: Any | None = None,
+    timeouts: dict[str, float] | None = None,
+) -> DotNetIpcCadAdapter | None:
+    """Best-effort auto-discovery of the newest live Gaumine IPC session.
+
+    Returns a connected read-only L0 adapter, or ``None`` if no live plugin
+    session is reachable. Never falls back to COM internally.
+    """
+    base_dir = discovery_dir
+    if base_dir is None:
+        local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+        if not local_app_data:
+            return None
+        base_dir = Path(local_app_data) / "Gaumine"
+    if not base_dir.is_dir():
+        return None
+
+    candidates = sorted(
+        base_dir.glob("bridge-session-*.json"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    eff_timeouts = dict(timeouts) if timeouts else {"connect": 1.0, "ping": 1.5, "state": 3.0, "query": 10.0}
+    for path in candidates:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        pipe_name = str(data.get("pipe_name", "")).strip()
+        if not pipe_name:
+            continue
+        transport = transport_factory() if transport_factory is not None else None
+        adapter = DotNetIpcCadAdapter(
+            pipe_name=pipe_name,
+            transport=transport,
+            timeouts=eff_timeouts,
+        )
+        try:
+            res = adapter.connect()
+            if res.ok and adapter.is_connected():
+                return adapter
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            adapter.disconnect()
+        except Exception:  # noqa: BLE001
+            pass
+    return None
+
