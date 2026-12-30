@@ -56,6 +56,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
     mode_var = tk.StringVar(value="Xây mới" if ctx.current_project.project_mode == "NEW" else "Cải tạo")
 
     plot_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
+    setback_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
 
     def _apply_project_mode(label: str | None = None) -> None:
         chosen = label or mode_var.get()
@@ -71,6 +72,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         draw_btn_w = _ui_refs.get("draw_cad_btn")
         if is_new:
             plot_row.pack(fill="x", padx=6, pady=(2, 2), after=mode_row)
+            setback_row.pack(fill="x", padx=6, pady=(0, 2), after=plot_row)
             if rm_row_w is not None:
                 rm_row_w.pack_forget()
             if rm_opts_w is not None:
@@ -88,6 +90,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
                 draw_btn_w.configure(text="Dựng ranh đất CAD")
         else:
             plot_row.pack_forget()
+            setback_row.pack_forget()
             rooms_box_w = _ui_refs.get("rooms_box")
             if rm_row_w is not None:
                 rm_row_w.pack(fill="x", padx=6, pady=(4, 2), after=mode_row)
@@ -162,6 +165,24 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         hover_color="#475569",
     ).pack(side="left", padx=(3, 2))
 
+    if ctx.current_project.project_mode == "NEW":
+        setback_row.pack(fill="x", padx=6, pady=(0, 2), after=plot_row)
+    ctx.ctk.CTkLabel(setback_row, text="Lùi trước:", width=56, anchor="w").pack(side="left")
+    plot_front_sb_e = ctx.ctk.CTkEntry(setback_row, placeholder_text="mm", width=62, height=26)
+    plot_front_sb_e.pack(side="left", padx=(0, 6))
+    ctx.ctk.CTkLabel(setback_row, text="Lùi sau:", width=48, anchor="w").pack(side="left")
+    plot_rear_sb_e = ctx.ctk.CTkEntry(setback_row, placeholder_text="mm", width=62, height=26)
+    plot_rear_sb_e.pack(side="left", padx=(0, 6))
+    ctx.ctk.CTkLabel(setback_row, text="Mặt tiền:", width=52, anchor="w").pack(side="left")
+    plot_front_var = tk.StringVar(value=ctx.current_project.plot.frontage_edge or "BOTTOM")
+    ctx.ctk.CTkOptionMenu(
+        setback_row,
+        variable=plot_front_var,
+        values=["BOTTOM", "TOP", "LEFT", "RIGHT"],
+        width=92,
+        height=26,
+    ).pack(side="left", padx=2)
+
     def _populate_plot_entries(p: PlotInfo) -> None:
         plot_len_e.delete(0, "end")
         if p.length_mm > 0:
@@ -174,6 +195,14 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
             plot_xd_e.insert(0, f"{p.target_build_m2:g}")
         plot_floors_e.delete(0, "end")
         plot_floors_e.insert(0, str(max(1, p.floors)))
+        plot_front_sb_e.delete(0, "end")
+        if p.front_setback_mm > 0:
+            plot_front_sb_e.insert(0, f"{p.front_setback_mm:g}")
+        plot_rear_sb_e.delete(0, "end")
+        if p.rear_setback_mm > 0:
+            plot_rear_sb_e.insert(0, f"{p.rear_setback_mm:g}")
+        edge = (p.frontage_edge or "BOTTOM").strip().upper()
+        plot_front_var.set(edge if edge in {"BOTTOM", "TOP", "LEFT", "RIGHT"} else "BOTTOM")
 
     def on_read_land_title() -> None:
         from tkinter import filedialog
@@ -409,6 +438,9 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         ctx.current_project.plot.width_mm = _fnum(plot_wid_e.get())
         ctx.current_project.plot.target_build_m2 = _fnum(plot_xd_e.get())
         ctx.current_project.plot.floors = _fint(plot_floors_e.get())
+        ctx.current_project.plot.front_setback_mm = _fnum(plot_front_sb_e.get())
+        ctx.current_project.plot.rear_setback_mm = _fnum(plot_rear_sb_e.get())
+        ctx.current_project.plot.frontage_edge = plot_front_var.get().strip().upper() or "BOTTOM"
 
     def refresh_rooms_box() -> None:
         rooms_box.delete("1.0", "end")
@@ -423,6 +455,11 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
                 else:
                     p_line += f" | Tối đa QCVN: {p.max_build_m2:.1f}m² ({p.max_coverage_pct:.0f}%)"
                 rooms_box.insert("end", p_line + "\n")
+                if p.front_setback_mm > 0 or p.rear_setback_mm > 0:
+                    rooms_box.insert(
+                        "end",
+                        f"Mặt tiền: {p.frontage_edge} | Lùi trước: {p.front_setback_mm / 1000.0:g}m • Lùi sau: {p.rear_setback_mm / 1000.0:g}m\n",
+                    )
                 if p.floors > 1 and p.total_floor_m2 > 0:
                     rooms_box.insert("end", f"Tổng sàn ≈ {p.total_floor_m2:.1f} m² ({p.floors} tầng)\n")
                 elif p.floors > 1:

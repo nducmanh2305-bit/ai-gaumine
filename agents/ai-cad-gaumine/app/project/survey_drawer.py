@@ -247,6 +247,53 @@ def draw_plot_boundary(
         (ox - 1150.0, oy + width / 2.0),
         layer="KT-HT-DIM",
     )
+    front_sb = max(0.0, float(plot.front_setback_mm or 0.0))
+    rear_sb = max(0.0, float(plot.rear_setback_mm or 0.0))
+    edge = (plot.frontage_edge or "BOTTOM").strip().upper()
+    if edge not in {"BOTTOM", "TOP", "LEFT", "RIGHT"}:
+        edge = "BOTTOM"
+
+    # Frontage indicator text outside the chosen edge
+    edge_vi = {"BOTTOM": "DUOI", "TOP": "TREN", "LEFT": "TRAI", "RIGHT": "PHAI"}[edge]
+    if edge == "BOTTOM":
+        f_pos = (ox + length / 2.0 - 900.0, oy - 520.0)
+    elif edge == "TOP":
+        f_pos = (ox + length / 2.0 - 900.0, oy + width + 520.0)
+    elif edge == "LEFT":
+        f_pos = (ox - 950.0, oy + width / 2.0)
+    else:
+        f_pos = (ox + length + 180.0, oy + width / 2.0)
+    cad.add_text(f"MAT TIEN ({edge_vi})", position=f_pos, height=160.0, layer="KT-HT-RANHDAT")
+
+    # Setback (chỉ giới lùi xây dựng) rectangle when front/rear setback > 0
+    if front_sb > 0 or rear_sb > 0:
+        bx1, by1, bx2, by2 = ox, oy, ox + length, oy + width
+        if edge == "BOTTOM":
+            by1 += front_sb
+            by2 -= rear_sb
+        elif edge == "TOP":
+            by2 -= front_sb
+            by1 += rear_sb
+        elif edge == "LEFT":
+            bx1 += front_sb
+            bx2 -= rear_sb
+        else:
+            bx2 -= front_sb
+            bx1 += rear_sb
+        if bx2 > bx1 and by2 > by1:
+            cad.add_rectangle((bx1, by1), bx2 - bx1, by2 - by1, layer="KT-HT-RANHDAT")
+            sb_parts: list[str] = []
+            if front_sb > 0:
+                sb_parts.append(f"Truoc {front_sb / 1000.0:g}m")
+            if rear_sb > 0:
+                sb_parts.append(f"Sau {rear_sb / 1000.0:g}m")
+            cad.add_text(
+                f"CHI GIOI LUI ({', '.join(sb_parts)})",
+                position=(bx1 + 120.0, by1 + 120.0),
+                height=140.0,
+                layer="KT-HT-RANHDAT",
+            )
+
     parts = [f"RANH DAT: {length / 1000.0:.2f}m x {width / 1000.0:.2f}m = {plot.area_m2:.1f} m2"]
     if plot.target_build_m2 > 0:
         qcvn_mark = "OK" if plot.is_coverage_valid else f"VUOT QCVN {plot.max_coverage_pct:.0f}%"
@@ -254,6 +301,8 @@ def draw_plot_boundary(
         parts.append(f"San: {plot.yard_m2:.1f} m2")
     else:
         parts.append(f"Max QCVN: {plot.max_build_m2:.1f} m2 ({plot.max_coverage_pct:.0f}%)")
+    if front_sb > 0 or rear_sb > 0:
+        parts.append(f"Lui: T{front_sb / 1000.0:g}m/S{rear_sb / 1000.0:g}m")
     if plot.floors > 1:
         floor_txt = f"{plot.floors} tang"
         if plot.total_floor_m2 > 0:

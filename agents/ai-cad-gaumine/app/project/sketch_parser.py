@@ -327,6 +327,12 @@ def build_program_layout_prompt(plot: PlotInfo, brief: str) -> str:
     """Build a crisp Vietnamese prompt asking AI to propose a non-overlapping (x_mm, y_mm) floorplan."""
     target_m2 = plot.target_build_m2 if plot.target_build_m2 > 0 else plot.max_build_m2
     note_part = f"\n- Ghi chú khu đất: {plot.note}" if plot.note else ""
+    setback_part = ""
+    if plot.front_setback_mm > 0 or plot.rear_setback_mm > 0:
+        setback_part = (
+            f"\n- Khoảng lùi bắt buộc (chỉ giới xây dựng): Lùi trước {plot.front_setback_mm:.0f} mm, "
+            f"Lùi sau {plot.rear_setback_mm:.0f} mm tính từ cạnh mặt tiền {plot.frontage_edge}"
+        )
     return (
         "Bạn là kiến trúc sư thiết kế nhà dân Việt Nam. Hãy đề xuất MẶT BẰNG CÔNG NĂNG SƠ BỘ "
         "dạng tọa độ (x_mm, y_mm) cho công trình XÂY MỚI (KHÔNG chạy tool CAD, để actions=[]).\n"
@@ -334,7 +340,7 @@ def build_program_layout_prompt(plot: PlotInfo, brief: str) -> str:
         f"- Diện tích xây dựng mục tiêu (tầng 1): ≈ {target_m2:.1f} m² "
         f"(tối đa QCVN 01:2021: {plot.max_build_m2:.1f} m² / {plot.max_coverage_pct:.0f}%)\n"
         f"- Số tầng: {max(1, plot.floors)} | Cạnh mặt tiền: {plot.frontage_edge}"
-        f"{note_part}\n"
+        f"{setback_part}{note_part}\n"
         f"- Yêu cầu công năng: {brief.strip()}\n\n"
         "QUY TẮC BẮT BUỘC:\n"
         "1. Mọi phòng nằm lọt trong khung đất (0 <= x_mm, x_mm + length_mm <= "

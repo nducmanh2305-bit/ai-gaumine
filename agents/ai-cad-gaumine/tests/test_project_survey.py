@@ -575,6 +575,34 @@ class TestProjectSurvey(unittest.TestCase):
         self.assertEqual(res.data["room_count"], 4)
         self.assertTrue(res.data["schedule_table_added"])
 
+    def test_plot_setback_and_frontage_cad_and_prompt(self) -> None:
+        from app.project import PlotInfo, build_program_layout_prompt, draw_plot_boundary
+
+        plot = PlotInfo(
+            length_mm=20000.0,
+            width_mm=5000.0,
+            target_build_m2=60.0,
+            floors=2,
+            front_setback_mm=3000.0,
+            rear_setback_mm=2000.0,
+            frontage_edge="LEFT",
+        )
+        prompt = build_program_layout_prompt(plot, "1 khách, 1 bếp, 1 ngủ, 1 WC")
+        self.assertIn("3000 mm", prompt)
+        self.assertIn("2000 mm", prompt)
+        self.assertIn("LEFT", prompt)
+
+        cad = MockCadAdapter()
+        cad.connect()
+        bbox = draw_plot_boundary(cad, plot, origin=(0.0, 0.0))
+        self.assertEqual(bbox, (0.0, 0.0, 20000.0, 5000.0))
+        texts = [e.payload.get("text", "") for e in cad._entities if e.kind == "Text"]
+        self.assertTrue(any("MAT TIEN (TRAI)" in t for t in texts))
+        self.assertTrue(any("CHI GIOI LUI (Truoc 3m, Sau 2m)" in t for t in texts))
+        # Outer plot rect + setback inner rect on KT-HT-RANHDAT
+        plot_rects = [e for e in cad._entities if e.layer == "KT-HT-RANHDAT" and e.kind != "Text"]
+        self.assertGreaterEqual(len(plot_rects), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
