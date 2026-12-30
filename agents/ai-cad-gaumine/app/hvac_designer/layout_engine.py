@@ -77,6 +77,7 @@ class AcUnitSpec:
     outdoor_size: tuple[float, float] | None = None
     indoor_rotation: float = 0.0
     outdoor_rotation: float = 0.0
+    indoor_elevation_m: float = 2.30
 
 
 @dataclass
@@ -271,11 +272,12 @@ def draw_split_ac_1_to_1(
     cad.add_circle(p_end, 60.0, layer="ME-AC-PIPE-DRAIN")
     drain_m = round(polyline_length(raw_drain_pts) / 1000.0, 2)
 
-    # 4. Add non-overlapping construction tags & specifications (with elevation H=+2.30m)
+    # 4. Add non-overlapping construction tags & specifications (customizable elevation)
     in_offset = max(indoor_size[0], indoor_size[1]) / 2.0 + 180.0
     out_offset = max(outdoor_size[0], outdoor_size[1]) / 2.0 + 180.0
+    elev_m = float(spec.indoor_elevation_m)
     cad.add_text(
-        f"{unit_code} | DL {model_code} ({spec.btu} BTU) | H=+2.30m",
+        f"{unit_code} | DL {model_code} ({spec.btu} BTU) | H=+{elev_m:.2f}m",
         (indoor_pos[0], indoor_pos[1] + in_offset),
         height=120.0,
         layer="ME-AC-TEXT",

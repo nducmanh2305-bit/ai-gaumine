@@ -34,6 +34,7 @@ from app.project import (
     RoomMeasurement,
     VIDEO_EXTENSIONS,
     build_sketch_prompt,
+    check_drawing_against_iso,
     draw_survey_floorplan,
     encode_image_file_b64,
     import_site_photos,
@@ -1082,12 +1083,18 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         dn_size_entry.grid(row=1, column=1, pady=2)
 
         batch_frame = ctk.CTkFrame(win, fg_color="transparent")
-        ctk.CTkLabel(batch_frame, text="4. Số lượng máy tạo liên tiếp:", anchor="w").pack(
-            side="left", padx=(0, 10)
+        ctk.CTkLabel(batch_frame, text="4. Số máy:", anchor="w").pack(
+            side="left", padx=(0, 6)
         )
         ctk.CTkOptionMenu(
-            batch_frame, values=["1", "2", "3", "4", "5", "6"], variable=count_var, width=120
-        ).pack(side="right")
+            batch_frame, values=["1", "2", "3", "4", "5", "6"], variable=count_var, width=68
+        ).pack(side="left", padx=(0, 12))
+        ctk.CTkLabel(batch_frame, text="Cao độ DL (m):", anchor="w").pack(
+            side="left", padx=(0, 6)
+        )
+        elev_entry = ctk.CTkEntry(batch_frame, width=70)
+        elev_entry.insert(0, "2.30")
+        elev_entry.pack(side="right")
 
         def sync_from_btu(choice: str) -> None:
             btu = int(choice)
@@ -1211,6 +1218,12 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
             default_spec = find_model_spec(model_name, btu)
             in_sz = parse_size(dl_size_entry.get(), default_spec.indoor_size)
             out_sz = parse_size(dn_size_entry.get(), default_spec.outdoor_size)
+            try:
+                elev_m = float(elev_entry.get().strip().replace(",", "."))
+            except ValueError:
+                elev_m = 2.30
+            if elev_m <= 0:
+                elev_m = 2.30
             win.destroy()
 
             hud = ctk.CTkToplevel(root)
@@ -1397,6 +1410,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                         outdoor_size=cur_out_sz,
                         indoor_rotation=in_rot,
                         outdoor_rotation=out_rot,
+                        indoor_elevation_m=elev_m,
                     )
                     res = draw_split_ac_1_to_1(
                         cad,
@@ -1558,8 +1572,25 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         quick_frame,
         text="Cài đặt AI",
         command=open_ai_settings,
-        width=85,
-    ).pack(side="left", padx=3, pady=6)
+        width=76,
+    ).pack(side="left", padx=2, pady=6)
+
+    def on_qa_iso() -> None:
+        res = check_drawing_against_iso(cad, company_iso_dir)
+        append_log(res.message)
+        if res.ok:
+            messagebox.showinfo("QA ISO đạt chuẩn", res.message)
+        else:
+            messagebox.showwarning("Kết quả QA ISO", res.message)
+
+    ctk.CTkButton(
+        quick_frame,
+        text="QA ISO",
+        command=on_qa_iso,
+        width=66,
+        fg_color="#0f766e",
+        hover_color="#115e59",
+    ).pack(side="left", padx=2, pady=6)
 
     # --- Prompt Box ---
     ctk.CTkLabel(tab_detail, text="Yêu cầu kỹ thuật (Tiếng Việt / CAD):", anchor="w").pack(
