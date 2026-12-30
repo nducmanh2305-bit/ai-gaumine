@@ -218,6 +218,39 @@ class TestProjectSurvey(unittest.TestCase):
         texts = [e.payload.get("text", "") for e in cad._entities if e.kind == "Text"]
         self.assertTrue(any("MAT BANG HIEN TRANG" in t and "CĂN HỘ A1" in t and "KH: Anh Minh" in t for t in texts))
 
+    def test_column_beam_symbols_and_overall_dims(self) -> None:
+        from app.project import detect_openings
+
+        self.assertEqual(detect_openings("cột, dầm chính, hộp kỹ thuật"), {"column", "beam", "shaft"})
+
+        cad = MockCadAdapter()
+        cad.connect()
+        single = [RoomMeasurement("Khách", 5000.0, 4000.0, 3000.0, note="cột, dầm", wall_mm=110.0)]
+        res_single = draw_survey_floorplan(cad, single, origin=(0.0, 0.0))
+        self.assertTrue(res_single.ok)
+        self.assertEqual(res_single.data["symbol_count"], 2)
+        self.assertFalse(res_single.data["overall_dims_added"])
+
+        layer_names = {l.name for l in cad.get_drawing_state().layers}
+        self.assertIn("KT-HT-KETCAU", layer_names)
+        texts = [e.payload.get("text", "") for e in cad._entities if e.kind == "Text"]
+        self.assertIn("COT", texts)
+        self.assertIn("DAM", texts)
+
+        cad2 = MockCadAdapter()
+        cad2.connect()
+        multi = [
+            RoomMeasurement("Khách", 5000.0, 4000.0, 3000.0, note="cột", wall_mm=220.0),
+            RoomMeasurement("Ngủ", 4000.0, 3500.0, 3000.0, note="dầm", wall_mm=110.0, attach_dir="RIGHT"),
+        ]
+        res_multi = draw_survey_floorplan(cad2, multi, origin=(0.0, 0.0))
+        self.assertTrue(res_multi.ok)
+        self.assertTrue(res_multi.data["overall_dims_added"])
+        # min_x=-220, max_x=5220+4000+110=9330 -> overall_length=9550
+        self.assertEqual(res_multi.data["overall_length_mm"], 9550.0)
+        # min_y=-220, max_y=4220 -> overall_width=4440
+        self.assertEqual(res_multi.data["overall_width_mm"], 4440.0)
+
 
 if __name__ == "__main__":
     unittest.main()

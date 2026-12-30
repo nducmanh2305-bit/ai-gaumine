@@ -12,6 +12,7 @@ from .models import RoomMeasurement
 SURVEY_LAYERS: tuple[tuple[str, int], ...] = (
     ("KT-HT-TUONG", 7),
     ("KT-HT-CUA", 4),
+    ("KT-HT-KETCAU", 6),
     ("KT-HT-TEXT", 2),
     ("KT-HT-DIM", 8),
 )
@@ -57,8 +58,12 @@ def detect_openings(note: str) -> set[str]:
         found.add("door")
     if any(k in low for k in ("cửa sổ", "cua so", "window", "kính")):
         found.add("window")
-    if any(k in low for k in ("hộp kỹ thuật", "hop ky thuat", "hkt", "cột", "cot", "shaft")):
+    if any(k in low for k in ("hộp kỹ thuật", "hop ky thuat", "hkt", "shaft")):
         found.add("shaft")
+    if any(k in low for k in ("cột", "cot", "column", "trụ", "tru")):
+        found.add("column")
+    if any(k in low for k in ("dầm", "dam", "đà", "beam")):
+        found.add("beam")
     return found
 
 
@@ -165,6 +170,35 @@ def draw_survey_floorplan(
             cad.add_line((sx, sy + s_sz), (sx + s_sz, sy), layer="KT-HT-TUONG")
             symbol_count += 1
 
+        if "column" in openings:
+            c_sz = min(220.0, length * 0.12, width * 0.12)
+            col_x = cur_x
+            col_y = cur_y + width - c_sz
+            cad.add_rectangle((col_x, col_y), c_sz, c_sz, layer="KT-HT-KETCAU")
+            cad.add_line((col_x, col_y), (col_x + c_sz, col_y + c_sz), layer="KT-HT-KETCAU")
+            cad.add_line((col_x, col_y + c_sz), (col_x + c_sz, col_y), layer="KT-HT-KETCAU")
+            cad.add_text(
+                "COT",
+                position=(col_x + c_sz + 40.0, col_y + c_sz * 0.25),
+                height=100.0,
+                layer="KT-HT-TEXT",
+            )
+            symbol_count += 1
+
+        if "beam" in openings:
+            b_w = min(220.0, width * 0.1)
+            by0 = cur_y + (width - b_w) / 2.0
+            by1 = by0 + b_w
+            cad.add_line((cur_x, by0), (cur_x + length, by0), layer="KT-HT-KETCAU")
+            cad.add_line((cur_x, by1), (cur_x + length, by1), layer="KT-HT-KETCAU")
+            cad.add_text(
+                "DAM",
+                position=(cur_x + length * 0.72, by1 + 40.0),
+                height=100.0,
+                layer="KT-HT-TEXT",
+            )
+            symbol_count += 1
+
         # Room tag (name, area, ceiling height, note)
         cx = cur_x + length * 0.12
         cy = cur_y + width * 0.54
@@ -196,9 +230,29 @@ def draw_survey_floorplan(
             layer="KT-HT-DIM",
         )
 
-    # Clean CAD title header positioned above the full floorplan bounding box
+    # Full outer bounding box for overall DIMs and CAD title header
     min_x = min(px - max(50.0, float(r.wall_mm)) for r, px, _ in placed)
+    min_y = min(py - max(50.0, float(r.wall_mm)) for r, _, py in placed)
+    max_x = max(px + float(r.length_mm) + max(50.0, float(r.wall_mm)) for r, px, _ in placed)
     max_y = max(py + float(r.width_mm) + max(50.0, float(r.wall_mm)) for r, _, py in placed)
+    overall_length = round(max_x - min_x, 1)
+    overall_width = round(max_y - min_y, 1)
+    overall_dims_added = len(valid_rooms) >= 2
+
+    if overall_dims_added:
+        cad.add_dim_aligned(
+            (min_x, min_y),
+            (max_x, min_y),
+            ((min_x + max_x) / 2.0, min_y - 750.0),
+            layer="KT-HT-DIM",
+        )
+        cad.add_dim_aligned(
+            (min_x, min_y),
+            (min_x, max_y),
+            (min_x - 750.0, (min_y + max_y) / 2.0),
+            layer="KT-HT-DIM",
+        )
+
     title_parts = ["MAT BANG HIEN TRANG"]
     if project_name.strip():
         title_parts.append(project_name.strip().upper())
@@ -212,16 +266,20 @@ def draw_survey_floorplan(
         layer="KT-HT-TEXT",
     )
 
+    dim_note = ", kèm DIM tổng" if overall_dims_added else ""
     return ActionResult(
         ok=True,
         message=(
             f"Đã dựng mặt bằng hiện trạng ghép tường dày ({len(valid_rooms)} phòng, "
-            f"{symbol_count} ký hiệu cửa/hộp KT, tổng {total_area:.1f} m²) "
-            "trên KT-HT-TUONG / KT-HT-CUA / KT-HT-TEXT / KT-HT-DIM."
+            f"{symbol_count} ký hiệu cửa/hộp KT/cột/dầm{dim_note}, tổng {total_area:.1f} m²) "
+            "trên KT-HT-TUONG / KT-HT-CUA / KT-HT-KETCAU / KT-HT-TEXT / KT-HT-DIM."
         ),
         data={
             "room_count": len(valid_rooms),
             "symbol_count": symbol_count,
             "total_area_m2": round(total_area, 2),
+            "overall_dims_added": overall_dims_added,
+            "overall_length_mm": overall_length,
+            "overall_width_mm": overall_width,
         },
     )

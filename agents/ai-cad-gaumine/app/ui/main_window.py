@@ -216,7 +216,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     rm_h_e = ctk.CTkEntry(rm_row, placeholder_text="Cao", width=55)
     rm_h_e.insert(0, "3000")
     rm_h_e.pack(side="left", padx=2)
-    rm_note_e = ctk.CTkEntry(rm_row, placeholder_text="Cửa đi/cửa sổ/hộp KT")
+    rm_note_e = ctk.CTkEntry(rm_row, placeholder_text="Cửa đi/cửa sổ/hộp KT/cột/dầm")
     rm_note_e.pack(side="left", fill="x", expand=True, padx=(2, 0))
 
     rm_opts_row = ctk.CTkFrame(tab_survey, fg_color="transparent")

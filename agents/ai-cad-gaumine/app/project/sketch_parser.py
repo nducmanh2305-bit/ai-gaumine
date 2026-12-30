@@ -34,7 +34,7 @@ def build_sketch_prompt() -> str:
         "chiều cao trần (mặc định 3000 nếu không ghi), độ dày tường (110 hoặc 220 mm), "
         "hướng ghép phòng tiếp theo so với phòng trước (RIGHT / LEFT / TOP / BOTTOM), "
         "cạnh đặt cửa đi/cửa sổ (door_edge, window_edge: TOP / BOTTOM / LEFT / RIGHT), "
-        "và ghi chú cửa đi, cửa sổ, cột, hộp kỹ thuật nếu thấy.\n"
+        "và ghi chú cửa đi, cửa sổ, cột, dầm, hộp kỹ thuật nếu thấy.\n"
         "Trong trường 'reasoning', BẮT BUỘC trả về đúng 1 khối JSON:\n"
         "```json\n"
         "{\n"
