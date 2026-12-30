@@ -153,23 +153,49 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
 
     rm_opts_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
     rm_opts_row.pack(fill="x", padx=6, pady=(2, 2))
-    ctx.ctk.CTkLabel(rm_opts_row, text="T:", width=14, anchor="w").pack(side="left")
+    ctx.ctk.CTkLabel(rm_opts_row, text="Tường:", width=44, anchor="w").pack(side="left")
     wall_var = tk.StringVar(value="110")
-    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=wall_var, values=["110", "220"], width=52, height=26).pack(side="left", padx=(0, 3))
-    ctx.ctk.CTkLabel(rm_opts_row, text="Ghép:", width=32, anchor="w").pack(side="left")
+    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=wall_var, values=["110", "220"], width=62, height=26).pack(side="left", padx=(0, 6))
+
     attach_map = {"Phải": "RIGHT", "Trái": "LEFT", "Trên": "TOP", "Dưới": "BOTTOM"}
     attach_var = tk.StringVar(value="Phải")
-    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=attach_var, values=list(attach_map.keys()), width=54, height=26).pack(side="left", padx=(0, 3))
-    ctx.ctk.CTkLabel(rm_opts_row, text="Mốc:", width=28, anchor="w").pack(side="left")
     anchor_var = tk.StringVar(value="(Trước)")
-    anchor_menu = ctx.ctk.CTkOptionMenu(rm_opts_row, variable=anchor_var, values=["(Trước)"], width=82, height=26)
-    anchor_menu.pack(side="left", padx=(0, 3))
-    ctx.ctk.CTkLabel(rm_opts_row, text="Cửa:", width=26, anchor="w").pack(side="left")
     door_edge_var = tk.StringVar(value="Dưới")
-    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=door_edge_var, values=list(attach_map.keys()), width=52, height=26).pack(side="left", padx=(0, 3))
-    ctx.ctk.CTkLabel(rm_opts_row, text="Sổ:", width=20, anchor="w").pack(side="left")
     window_edge_var = tk.StringVar(value="Trên")
-    ctx.ctk.CTkOptionMenu(rm_opts_row, variable=window_edge_var, values=list(attach_map.keys()), width=52, height=26).pack(side="left", padx=(0, 2))
+
+    adv_row = ctx.ctk.CTkFrame(parent, fg_color="transparent")
+    ctx.ctk.CTkLabel(adv_row, text="Ghép:", width=34, anchor="w").pack(side="left")
+    ctx.ctk.CTkOptionMenu(adv_row, variable=attach_var, values=list(attach_map.keys()), width=64, height=26).pack(side="left", padx=(0, 4))
+    ctx.ctk.CTkLabel(adv_row, text="Mốc:", width=30, anchor="w").pack(side="left")
+    anchor_menu = ctx.ctk.CTkOptionMenu(adv_row, variable=anchor_var, values=["(Trước)"], width=96, height=26)
+    anchor_menu.pack(side="left", padx=(0, 6))
+    ctx.ctk.CTkLabel(adv_row, text="Cửa:", width=28, anchor="w").pack(side="left")
+    ctx.ctk.CTkOptionMenu(adv_row, variable=door_edge_var, values=list(attach_map.keys()), width=62, height=26).pack(side="left", padx=(0, 4))
+    ctx.ctk.CTkLabel(adv_row, text="Sổ:", width=22, anchor="w").pack(side="left")
+    ctx.ctk.CTkOptionMenu(adv_row, variable=window_edge_var, values=list(attach_map.keys()), width=62, height=26).pack(side="left", padx=(0, 2))
+
+    adv_open = {"on": False}
+
+    def toggle_adv_opts() -> None:
+        if adv_open["on"]:
+            adv_row.pack_forget()
+            adv_open["on"] = False
+            adv_btn.configure(text="▸ Ghép/Cửa")
+        else:
+            adv_row.pack(fill="x", padx=6, pady=(0, 2), after=rm_opts_row)
+            adv_open["on"] = True
+            adv_btn.configure(text="▾ Ghép/Cửa")
+
+    adv_btn = ctx.ctk.CTkButton(
+        rm_opts_row,
+        text="▸ Ghép/Cửa",
+        command=toggle_adv_opts,
+        height=26,
+        width=92,
+        fg_color="#334155",
+        hover_color="#475569",
+    )
+    adv_btn.pack(side="left", padx=(0, 4))
 
     def on_read_sketch() -> None:
         from tkinter import filedialog
