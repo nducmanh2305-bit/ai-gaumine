@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.EditorInput;
+using Autodesk.AutoCAD.Geometry;
 using Gaumine.CadBridge.Core;
 
 namespace Gaumine.CadBridge.Plugin;
@@ -375,5 +377,83 @@ public sealed class AutoCadReadProvider : ICadReadProvider
 
             return new LengthSummaryResult(SessionId, docId, unitInfo.Insunits, unitInfo.UnitName, unitInfo.UnitStatus, sorted);
         }, QueryTimeout);
+    }
+
+    public OpenDocumentsResult ListOpenDocuments()
+    {
+        return _uiDispatcher.Invoke(() =>
+        {
+            var docs = new List<string>();
+            foreach (Document doc in Application.DocumentManager)
+            {
+                if (!string.IsNullOrWhiteSpace(doc.Name))
+                {
+                    docs.Add(doc.Name);
+                }
+            }
+            var active = Application.DocumentManager.MdiActiveDocument;
+            var activeId = active is not null ? GetOrCreateDocumentId(active) : null;
+            return new OpenDocumentsResult(SessionId, activeId, docs);
+        }, StateTimeout);
+    }
+
+    public PickPointResult PickPoint(string expectedDocumentId, string prompt, (double X, double Y)? basePoint)
+    {
+        return _uiDispatcher.Invoke(() =>
+        {
+            var doc = RequireActiveDocument(expectedDocumentId, out var docId);
+            var opts = new PromptPointOptions($"\n{prompt}")
+            {
+                AllowNone = true,
+            };
+            if (basePoint is not null)
+            {
+                opts.UseBasePoint = true;
+                opts.BasePoint = new Point3d(basePoint.Value.X, basePoint.Value.Y, 0.0);
+            }
+            var res = doc.Editor.GetPoint(opts);
+            if (res.Status != PromptStatus.OK)
+            {
+                return new PickPointResult(SessionId, docId, Cancelled: true, Point: null);
+            }
+            return new PickPointResult(
+                SessionId,
+                docId,
+                Cancelled: false,
+                Point: new[] { res.Value.X, res.Value.Y });
+        }, TimeSpan.FromSeconds(60));
+    }
+
+    public PickPolylineResult PickPolylinePoints(string expectedDocumentId, string prompt, (double X, double Y) startPoint)
+    {
+        return _uiDispatcher.Invoke(() =>
+        {
+            var doc = RequireActiveDocument(expectedDocumentId, out var docId);
+            var points = new List<double[]>();
+            var last = new Point3d(startPoint.X, startPoint.Y, 0.0);
+
+            while (true)
+            {
+                var opts = new PromptPointOptions($"\n{prompt}")
+                {
+                    AllowNone = true,
+                    UseBasePoint = true,
+                    BasePoint = last,
+                };
+                var res = doc.Editor.GetPoint(opts);
+                if (res.Status != PromptStatus.OK)
+                {
+                    break;
+                }
+                last = res.Value;
+                points.Add(new[] { last.X, last.Y });
+            }
+
+            return new PickPolylineResult(
+                SessionId,
+                docId,
+                Cancelled: points.Count == 0,
+                Points: points);
+        }, TimeSpan.FromSeconds(120));
     }
 }

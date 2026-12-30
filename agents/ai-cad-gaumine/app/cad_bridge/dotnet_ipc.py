@@ -39,6 +39,9 @@ ALLOWED_IPC_METHODS: frozenset[str] = frozenset(
         "cad.get_drawing_state",
         "cad.count_blocks",
         "cad.sum_lengths_by_layer",
+        "cad.list_open_documents",
+        "cad.pick_point",
+        "cad.pick_polyline_points",
     }
 )
 
@@ -767,12 +770,43 @@ class DotNetIpcCadAdapter(CadAdapter):
         )
 
     def pick_point(self, prompt: str, base_point: Point2D | None = None) -> Point2D | None:
-        self._last_error = "[NOT_IMPLEMENTED_V0] pick_point chưa hỗ trợ trong IPC V0."
-        raise NotImplementedError(self._last_error)
+        params: dict[str, Any] = {"prompt": str(prompt)}
+        if base_point is not None:
+            params["base_point"] = [float(base_point[0]), float(base_point[1])]
+        prev_timeout = self._timeouts.get("cad.pick_point")
+        self._timeouts.setdefault("cad.pick_point", 65.0)
+        try:
+            result = self._call_rpc("cad.pick_point", params, require_doc_id=True)
+        finally:
+            if prev_timeout is None:
+                self._timeouts.pop("cad.pick_point", None)
+        if result.get("cancelled"):
+            return None
+        pt = result.get("point")
+        if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+            return (float(pt[0]), float(pt[1]))
+        return None
 
     def pick_polyline_points(self, prompt: str, start_point: Point2D) -> list[Point2D]:
-        self._last_error = "[NOT_IMPLEMENTED_V0] pick_polyline_points chưa hỗ trợ trong IPC V0."
-        raise NotImplementedError(self._last_error)
+        params: dict[str, Any] = {
+            "prompt": str(prompt),
+            "start_point": [float(start_point[0]), float(start_point[1])],
+        }
+        prev_timeout = self._timeouts.get("cad.pick_polyline_points")
+        self._timeouts.setdefault("cad.pick_polyline_points", 125.0)
+        try:
+            result = self._call_rpc("cad.pick_polyline_points", params, require_doc_id=True)
+        finally:
+            if prev_timeout is None:
+                self._timeouts.pop("cad.pick_polyline_points", None)
+        raw_pts = result.get("points")
+        if not isinstance(raw_pts, list):
+            return []
+        return [
+            (float(p[0]), float(p[1]))
+            for p in raw_pts
+            if isinstance(p, (list, tuple)) and len(p) >= 2
+        ]
 
     def insert_named_box_block(
         self,
@@ -801,9 +835,11 @@ class DotNetIpcCadAdapter(CadAdapter):
         )
 
     def list_open_documents(self) -> list[str]:
-        raise NotImplementedError(
-            "[NOT_IMPLEMENTED_V0] list_open_documents chưa hỗ trợ trong IPC V0."
-        )
+        result = self._call_rpc("cad.list_open_documents", {}, require_doc_id=False)
+        docs = result.get("documents")
+        if not isinstance(docs, list):
+            return []
+        return [str(name) for name in docs if str(name).strip()]
 
     def activate_document(self, drawing_name: str) -> ActionResult:
         return self._reject(

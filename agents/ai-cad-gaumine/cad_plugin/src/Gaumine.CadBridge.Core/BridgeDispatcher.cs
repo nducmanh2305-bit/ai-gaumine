@@ -100,11 +100,12 @@ public sealed class BridgeDispatcher
                     $"Session mismatch or missing: expected '{_provider.SessionId}', got '{reqSession}'.");
             }
 
-            // Enforce non-empty document_id on every drawing command
+            // Enforce non-empty document_id on every drawing command (except ping and list_open_documents)
+            var requiresDocId = method != "cad.ping" && method != "cad.list_open_documents";
             string? expectedDocId = root.TryGetProperty("document_id", out var dEl) && dEl.ValueKind == JsonValueKind.String
                 ? dEl.GetString()
                 : null;
-            if (method != "cad.ping" && string.IsNullOrWhiteSpace(expectedDocId))
+            if (requiresDocId && string.IsNullOrWhiteSpace(expectedDocId))
             {
                 return BuildError(id, BridgeConstants.ErrDocMismatch, "DOC_ID_MISSING",
                     $"Missing or empty 'document_id' for '{method}'.");
@@ -126,6 +127,9 @@ public sealed class BridgeDispatcher
                     "cad.sum_lengths_by_layer" => _provider.SumLengthsByLayer(
                         expectedDocId!,
                         GetOptionalString(paramsEl, hasParams, "layer_filter")),
+                    "cad.list_open_documents" => _provider.ListOpenDocuments(),
+                    "cad.pick_point" => DispatchPickPoint(_provider, expectedDocId!, paramsEl, hasParams),
+                    "cad.pick_polyline_points" => DispatchPickPolylinePoints(_provider, expectedDocId!, paramsEl, hasParams),
                     "cad.ensure_layer" => _writeProvider!.EnsureLayer(
                         expectedDocId!,
                         GetRequiredString(paramsEl, hasParams, "name"),
@@ -155,6 +159,26 @@ public sealed class BridgeDispatcher
                 return BuildError(id, BridgeConstants.ErrInternal, "INTERNAL_ERROR", ex.Message);
             }
         }
+    }
+
+    private static PickPointResult DispatchPickPoint(
+        ICadReadProvider provider, string docId, JsonElement paramsEl, bool hasParams)
+    {
+        var prompt = GetOptionalString(paramsEl, hasParams, "prompt") ?? "Pick point: ";
+        (double X, double Y)? basePoint = null;
+        if (hasParams && paramsEl.TryGetProperty("base_point", out var bpEl) && bpEl.ValueKind != JsonValueKind.Null)
+        {
+            basePoint = ParsePoint2D(bpEl, "base_point");
+        }
+        return provider.PickPoint(docId, prompt, basePoint);
+    }
+
+    private static PickPolylineResult DispatchPickPolylinePoints(
+        ICadReadProvider provider, string docId, JsonElement paramsEl, bool hasParams)
+    {
+        var prompt = GetOptionalString(paramsEl, hasParams, "prompt") ?? "Pick next point (Enter to finish): ";
+        var startPoint = GetRequiredPoint2D(paramsEl, hasParams, "start_point");
+        return provider.PickPolylinePoints(docId, prompt, startPoint);
     }
 
     private static WriteActionResult DispatchAddLine(

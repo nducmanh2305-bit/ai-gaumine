@@ -224,14 +224,62 @@ class TestDotNetIpcCadAdapter(unittest.TestCase):
         self.assertFalse(act.ok)
         self.assertEqual(act.data["code"], "NOT_IMPLEMENTED_V0")
 
-        with self.assertRaises(NotImplementedError):
-            adapter.pick_point("p")
-        with self.assertRaises(NotImplementedError):
-            adapter.pick_polyline_points("p", (0, 0))
-        with self.assertRaises(NotImplementedError):
-            adapter.list_open_documents()
-
         self.assertEqual(len(transport.sent), sent_after_connect)
+
+    def test_list_open_documents_and_pick_methods(self) -> None:
+        base_handler = _make_standard_handler()
+
+        def handler(req: dict[str, Any]) -> dict[str, Any]:
+            method = req.get("method")
+            if method == "cad.list_open_documents":
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req["id"],
+                    "protocol_version": "1.0",
+                    "result": {
+                        "session_id": "sess-001",
+                        "active_document_id": "doc-1",
+                        "documents": ["A.dwg", "B.dwg"],
+                    },
+                }
+            if method == "cad.pick_point":
+                cancelled = req.get("params", {}).get("prompt") == "cancel"
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req["id"],
+                    "protocol_version": "1.0",
+                    "result": {
+                        "session_id": "sess-001",
+                        "document_id": "doc-open-001",
+                        "cancelled": cancelled,
+                        "point": None if cancelled else [100.5, 200.25],
+                    },
+                }
+            if method == "cad.pick_polyline_points":
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req["id"],
+                    "protocol_version": "1.0",
+                    "result": {
+                        "session_id": "sess-001",
+                        "document_id": "doc-open-001",
+                        "cancelled": False,
+                        "points": [[10.0, 20.0], [30.0, 40.0]],
+                    },
+                }
+            return base_handler(req)
+
+        transport = FakePipeTransport(handler)
+        adapter = DotNetIpcCadAdapter(r"\\.\pipe\gaumine-cad-v1-pick", transport=transport)
+        self.assertTrue(adapter.connect().ok)
+
+        self.assertEqual(adapter.list_open_documents(), ["A.dwg", "B.dwg"])
+        self.assertEqual(adapter.pick_point("pick", base_point=(0.0, 0.0)), (100.5, 200.25))
+        self.assertIsNone(adapter.pick_point("cancel"))
+        self.assertEqual(
+            adapter.pick_polyline_points("next", (0.0, 0.0)),
+            [(10.0, 20.0), (30.0, 40.0)],
+        )
 
     def test_r01_01_units_single_mm_normalization_and_unknown_blocked(self) -> None:
         self.assertEqual(resolve_unit_metadata(4).factor_to_mm, 1.0)

@@ -11,6 +11,9 @@ public static class BridgeConstants
         "cad.get_drawing_state",
         "cad.count_blocks",
         "cad.sum_lengths_by_layer",
+        "cad.list_open_documents",
+        "cad.pick_point",
+        "cad.pick_polyline_points",
     };
 
     public static readonly HashSet<string> AllowedWriteMethods = new(StringComparer.Ordinal)
@@ -130,6 +133,26 @@ public sealed record LengthSummaryResult(
     IReadOnlyList<LengthSummaryDto> Lengths
 );
 
+public sealed record OpenDocumentsResult(
+    string SessionId,
+    string? ActiveDocumentId,
+    IReadOnlyList<string> Documents
+);
+
+public sealed record PickPointResult(
+    string SessionId,
+    string DocumentId,
+    bool Cancelled,
+    double[]? Point
+);
+
+public sealed record PickPolylineResult(
+    string SessionId,
+    string DocumentId,
+    bool Cancelled,
+    IReadOnlyList<double[]> Points
+);
+
 public sealed class CadBridgeException : Exception
 {
     public int RpcCode { get; }
@@ -162,6 +185,9 @@ public interface ICadReadProvider
     DrawingStateResult GetDrawingState(string expectedDocumentId);
     BlockCountResult CountBlocks(string expectedDocumentId, string? blockNameFilter);
     LengthSummaryResult SumLengthsByLayer(string expectedDocumentId, string? layerFilter);
+    OpenDocumentsResult ListOpenDocuments();
+    PickPointResult PickPoint(string expectedDocumentId, string prompt, (double X, double Y)? basePoint);
+    PickPolylineResult PickPolylinePoints(string expectedDocumentId, string prompt, (double X, double Y) startPoint);
 }
 
 /// <summary>

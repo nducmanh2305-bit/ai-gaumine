@@ -47,6 +47,25 @@ public sealed class BridgeDispatcherTests
             return new LengthSummaryResult(SessionId, ActiveDocId, u.Insunits, u.UnitName, u.UnitStatus,
                 new[] { new LengthSummaryDto("ME-AC-PIPE-GAS", 2, 120.5) });
         }
+
+        public OpenDocumentsResult ListOpenDocuments() =>
+            new(SessionId, ActiveDocId, new[] { "TEST.dwg", "PLAN_2.dwg" });
+
+        public PickPointResult PickPoint(string expectedDocumentId, string prompt, (double X, double Y)? basePoint)
+        {
+            CheckDoc(expectedDocumentId);
+            return new PickPointResult(SessionId, ActiveDocId, false, new[] { 123.5, 456.0 });
+        }
+
+        public PickPolylineResult PickPolylinePoints(string expectedDocumentId, string prompt, (double X, double Y) startPoint)
+        {
+            CheckDoc(expectedDocumentId);
+            return new PickPolylineResult(
+                SessionId,
+                ActiveDocId,
+                false,
+                new[] { new[] { startPoint.X + 100.0, startPoint.Y }, new[] { startPoint.X + 100.0, startPoint.Y + 200.0 } });
+        }
     }
 
     private sealed class GuardedUiDispatcher : IUiThreadDispatcher
@@ -162,5 +181,34 @@ public sealed class BridgeDispatcherTests
         var badVer = JsonDocument.Parse(d.HandleLine(
             """{"jsonrpc":"2.0","id":"5","protocol_version":"2.0","method":"cad.ping","params":{}}"""));
         Assert.Equal("PROTOCOL_MISMATCH", badVer.RootElement.GetProperty("error").GetProperty("data").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void ListOpenDocumentsAndPickMethodsSucceed()
+    {
+        var d = new BridgeDispatcher(new FakeReadProvider());
+
+        // list_open_documents requires session_id but NOT document_id
+        var docs = JsonDocument.Parse(d.HandleLine(
+            """{"jsonrpc":"2.0","id":"20","protocol_version":"1.0","session_id":"sess-abc","method":"cad.list_open_documents","params":{}}"""));
+        var docArr = docs.RootElement.GetProperty("result").GetProperty("documents");
+        Assert.Equal(2, docArr.GetArrayLength());
+        Assert.Equal("TEST.dwg", docArr[0].GetString());
+
+        // pick_point requires document_id
+        var missingDoc = JsonDocument.Parse(d.HandleLine(
+            """{"jsonrpc":"2.0","id":"21","protocol_version":"1.0","session_id":"sess-abc","method":"cad.pick_point","params":{"prompt":"Pick"}}"""));
+        Assert.Equal("DOC_ID_MISSING", missingDoc.RootElement.GetProperty("error").GetProperty("data").GetProperty("code").GetString());
+
+        var pt = JsonDocument.Parse(d.HandleLine(
+            """{"jsonrpc":"2.0","id":"22","protocol_version":"1.0","session_id":"sess-abc","document_id":"doc-1","method":"cad.pick_point","params":{"prompt":"Pick","base_point":[10,20]}}"""));
+        Assert.False(pt.RootElement.GetProperty("result").GetProperty("cancelled").GetBoolean());
+        Assert.Equal(123.5, pt.RootElement.GetProperty("result").GetProperty("point")[0].GetDouble());
+
+        var poly = JsonDocument.Parse(d.HandleLine(
+            """{"jsonrpc":"2.0","id":"23","protocol_version":"1.0","session_id":"sess-abc","document_id":"doc-1","method":"cad.pick_polyline_points","params":{"prompt":"Next","start_point":[10,20]}}"""));
+        var pts = poly.RootElement.GetProperty("result").GetProperty("points");
+        Assert.Equal(2, pts.GetArrayLength());
+        Assert.Equal(110.0, pts[0][0].GetDouble());
     }
 }

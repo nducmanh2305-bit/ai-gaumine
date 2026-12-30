@@ -16,6 +16,9 @@ public sealed class BridgeDispatcherL1Tests
         public DrawingStateResult GetDrawingState(string expectedDocumentId) => throw new NotImplementedException();
         public BlockCountResult CountBlocks(string expectedDocumentId, string? blockNameFilter) => throw new NotImplementedException();
         public LengthSummaryResult SumLengthsByLayer(string expectedDocumentId, string? layerFilter) => throw new NotImplementedException();
+        public OpenDocumentsResult ListOpenDocuments() => throw new NotImplementedException();
+        public PickPointResult PickPoint(string expectedDocumentId, string prompt, (double X, double Y)? basePoint) => throw new NotImplementedException();
+        public PickPolylineResult PickPolylinePoints(string expectedDocumentId, string prompt, (double X, double Y) startPoint) => throw new NotImplementedException();
     }
 
     private sealed class FakeWriteProvider : ICadWriteProvider
