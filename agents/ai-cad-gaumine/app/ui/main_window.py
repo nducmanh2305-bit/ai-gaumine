@@ -20,7 +20,11 @@ from app.config import (
     save_local_settings,
 )
 from app.screen_context import capture_primary_screen, save_capture_to_dir
-from app.screen_context.suggestion_card import render_suggestion_preview
+from app.screen_context.suggestion_card import (
+    extract_overlay_units,
+    render_suggestion_preview,
+    strip_overlay_json,
+)
 from app.updater import install_autocad_bundle, launch_autocad, update_from_github
 
 
@@ -32,6 +36,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
 
     executor = AgentExecutor(cad=cad, config=config)
     latest_screenshot_b64: dict[str, str | None] = {"data": None}
+    latest_hvac_overlay: dict[str, list[dict]] = {"units": []}
 
     root = ctk.CTk()
     root.title(f"{config.app_name} v{config.version}")
@@ -534,7 +539,14 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                 "1) Từng phòng nên đặt công suất bao nhiêu BTU, "
                 "2) Vị trí tường đặt Dàn lạnh (tránh thổi thẳng vào đầu giường/sofa), "
                 "3) Vị trí đặt Dàn nóng ngoài ban công/logia, "
-                "4) Hướng đi ống đồng và điểm thoát nước ngưng gần nhất."
+                "4) Hướng đi ống đồng và điểm thoát nước ngưng gần nhất.\n"
+                "CUỐI CÙNG, trong trường 'reasoning', BẮT BUỘC thêm 1 khối JSON đánh dấu tọa độ "
+                "tương đối trên ảnh (0.0 đến 1.0, gốc trên-trái) theo đúng mẫu:\n"
+                "```json\n"
+                '{"units":[{"code":"AC01","btu":12000,"dl":[0.45,0.35],"blow_dir":[1,0],"dn":[0.15,0.20],"drain":[0.35,0.55]}]}\n'
+                "```\n"
+                "Trong đó: dl=[x,y] là tâm dàn lạnh, blow_dir=[dx,dy] là hướng thổi gió, "
+                "dn=[x,y] là tâm dàn nóng ngoài ban công/logia, drain=[x,y] là điểm thoát nước ngưng."
             )
 
             def worker() -> None:
@@ -546,7 +558,13 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
 
                 def done() -> None:
                     adv_btn.configure(state="normal", text="AI Gợi ý vị trí mặt bằng")
-                    append_log(f"[AI Tư vấn Điều hòa]:\n{plan.reasoning}")
+                    units = extract_overlay_units(plan.reasoning)
+                    latest_hvac_overlay["units"] = units
+                    clean_text = strip_overlay_json(plan.reasoning)
+                    append_log(f"[AI Tư vấn Điều hòa]:\n{clean_text}")
+                    if units:
+                        append_log(f"Đã nhận {len(units)} tọa độ gợi ý — đang mở ảnh đánh dấu trực tiếp trên mặt bằng...")
+                        on_generate_suggestion_image()
 
                 root.after(0, done)
 
@@ -906,6 +924,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                 log_text=text,
                 output_path=out_path,
                 screenshot_b64=latest_screenshot_b64.get("data"),
+                overlay_units=latest_hvac_overlay.get("units") or None,
             )
             append_log(f"Đã tạo ảnh gợi ý vị trí:\n- {out_path}")
 

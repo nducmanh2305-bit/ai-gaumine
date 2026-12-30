@@ -1,4 +1,4 @@
-"""Unit tests for visual suggestion preview card generation."""
+"""Unit tests for visual HVAC floor-plan overlay preview generation."""
 
 from __future__ import annotations
 
@@ -12,11 +12,28 @@ from PIL import Image
 
 from app.screen_context.suggestion_card import (
     extract_latest_suggestion,
+    extract_overlay_units,
     render_suggestion_preview,
+    strip_overlay_json,
 )
 
 
 class TestSuggestionCard(unittest.TestCase):
+    def test_extract_overlay_units_and_strip_json(self) -> None:
+        raw = (
+            "[AI Tư vấn Điều hòa]:\n"
+            "- Phòng khách đặt AC04 18K.\n"
+            "```json\n"
+            '{"units":[{"code":"AC04","btu":18000,"dl":[0.5,0.4],"blow_dir":[1,0],"dn":[0.1,0.2],"drain":[0.3,0.7]}]}\n'
+            "```"
+        )
+        units = extract_overlay_units(raw)
+        self.assertEqual(len(units), 1)
+        self.assertEqual(units[0]["code"], "AC04")
+        cleaned = strip_overlay_json(raw)
+        self.assertNotIn("```json", cleaned)
+        self.assertIn("Phòng khách đặt AC04 18K.", cleaned)
+
     def test_extract_latest_suggestion_prefers_ai_hvac_block(self) -> None:
         log = (
             "AI CAD Gaumine đã sẵn sàng.\n\n"
@@ -28,29 +45,28 @@ class TestSuggestionCard(unittest.TestCase):
         self.assertTrue(out.startswith("[AI Tư vấn Điều hòa]:"))
         self.assertIn("AC04 18000 BTU", out)
 
-    def test_render_suggestion_preview_creates_png_with_and_without_screenshot(self) -> None:
+    def test_render_draws_markers_onto_floor_plan_screenshot(self) -> None:
         sample_log = (
             "[AI Tư vấn Điều hòa]:\n"
             "1) Dàn lạnh AC01 đặt trên cửa phòng ngủ\n"
             "2) Dàn nóng đặt ngoài ban công\n"
-            "3) Ống đồng đi sát trần, thoát nước về WC"
+            "```json\n"
+            '{"units":[{"code":"AC01","btu":12000,"dl":[0.5,0.5],"blow_dir":[1,0],"dn":[0.15,0.2],"drain":[0.8,0.8]}]}\n'
+            "```"
         )
         buf = io.BytesIO()
         Image.new("RGB", (640, 360), (40, 50, 70)).save(buf, format="JPEG")
         b64 = base64.b64encode(buf.getvalue()).decode("ascii")
 
         with tempfile.TemporaryDirectory() as tmp:
-            p_text_only = Path(tmp) / "text_only.png"
-            render_suggestion_preview(sample_log, p_text_only)
-            self.assertTrue(p_text_only.is_file())
-            self.assertGreater(p_text_only.stat().st_size, 1000)
-
-            p_with_img = Path(tmp) / "with_img.png"
-            render_suggestion_preview(sample_log, p_with_img, screenshot_b64=b64)
-            self.assertTrue(p_with_img.is_file())
-            img_no = Image.open(p_text_only)
-            img_yes = Image.open(p_with_img)
-            self.assertGreater(img_yes.height, img_no.height)
+            p_plain = Path(tmp) / "plain.png"
+            p_marked = Path(tmp) / "marked.png"
+            render_suggestion_preview(sample_log, p_plain, screenshot_b64=b64, overlay_units=[])
+            render_suggestion_preview(sample_log, p_marked, screenshot_b64=b64)
+            with Image.open(p_plain) as im_plain, Image.open(p_marked) as im_marked:
+                self.assertEqual(im_plain.size, im_marked.size)
+                # Ensure overlay actually painted markers on top of the floor plan
+                self.assertNotEqual(im_plain.tobytes(), im_marked.tobytes())
 
 
 if __name__ == "__main__":
