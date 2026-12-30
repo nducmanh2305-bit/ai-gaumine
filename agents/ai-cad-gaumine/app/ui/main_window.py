@@ -19,6 +19,15 @@ from app.config import (
     AppConfig,
     save_local_settings,
 )
+from app.concept import (
+    ConceptPackage,
+    build_concept_prompt,
+    list_concept_packages,
+    next_version_label,
+    parse_concept_reply,
+    render_concept_board,
+    save_concept_package,
+)
 from app.project import (
     ProjectData,
     RoomMeasurement,
@@ -319,19 +328,163 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     ctk.CTkButton(s1_act, text="Sang Concept →", command=lambda: workflow_tabs.set("2. Concept"), width=124, height=32, fg_color="#1d4e89").pack(side="right")
     refresh_rooms_box()
 
-    # ---- TAB 2: TRIỂN KHAI CONCEPT ----
-    ctk.CTkLabel(
+    # ---- TAB 2: TRIỂN KHAI CONCEPT (PA1 CHÍNH / PA2 PHỤ + ISO + MOODBOARD) ----
+    company_iso_dir = Path(__file__).resolve().parent.parent.parent / "data" / "company_iso"
+    latest_concept_pkg: dict[str, ConceptPackage | None] = {"pkg": None}
+
+    c_top = ctk.CTkFrame(tab_concept, fg_color="transparent")
+    c_top.pack(fill="x", padx=6, pady=(4, 2))
+    proj_type_var = tk.StringVar(value="Đa công trình")
+    ctk.CTkComboBox(
+        c_top,
+        variable=proj_type_var,
+        values=["Đa công trình", "Căn hộ", "Nhà phố", "Biệt thự", "Văn phòng", "Showroom / F&B", "Khác"],
+        width=145,
+        height=28,
+    ).pack(side="left", padx=(0, 6))
+
+    def on_load_company_iso() -> None:
+        from tkinter import filedialog
+
+        paths = filedialog.askopenfilenames(
+            title="Chọn file bộ ISO công ty",
+            filetypes=[("ISO / Quy chuẩn", "*.pdf *.txt *.md *.png *.jpg *.jpeg *.webp"), ("Tất cả file", "*.*")],
+        )
+        if not paths:
+            return
+        added = add_reference_files(list(paths), note="ISO công ty", store_dir=company_iso_dir)
+        iso_btn.configure(text=f"ISO ({len(list_references(company_iso_dir))})")
+        append_log(f"Đã nạp {len(added)} tài liệu ISO công ty làm quy chuẩn Concept.")
+
+    iso_count = len(list_references(company_iso_dir))
+    iso_btn = ctk.CTkButton(
+        c_top,
+        text=f"ISO ({iso_count})" if iso_count else "Nạp ISO công ty",
+        command=on_load_company_iso,
+        width=118,
+        height=28,
+        fg_color="#3b4252",
+    )
+    iso_btn.pack(side="left", padx=2)
+
+    base_var = tk.StringVar(value="PA1")
+    ctk.CTkOptionMenu(c_top, variable=base_var, values=["PA1", "PA2"], width=72, height=28).pack(side="right")
+    ctk.CTkLabel(c_top, text="Base:", width=38, anchor="e").pack(side="right", padx=(4, 2))
+
+    concept_note_box = ctk.CTkTextbox(tab_concept, height=92)
+    concept_note_box.pack(fill="x", padx=6, pady=(4, 2))
+    concept_note_box.insert("1.0", "Đề bài: công năng, phong cách, ngân sách dự kiến...")
+
+    client_fb_entry = ctk.CTkEntry(
         tab_concept,
-        text="Đề bài / định hướng Concept (công năng, nội thất, phong cách, lưu ý khách hàng):",
-        anchor="w",
-    ).pack(fill="x", padx=6, pady=(6, 2))
-    concept_note_box = ctk.CTkTextbox(tab_concept, height=160)
-    concept_note_box.pack(fill="both", expand=True, padx=6, pady=4)
+        placeholder_text="Góp ý khách sửa (nếu có) — AI sẽ phân tích ưu/nhược & thuyết phục khách",
+    )
+    client_fb_entry.pack(fill="x", padx=6, pady=(2, 4))
+
+    def show_concept_board_popup(pkg: ConceptPackage, png_path: Path) -> None:
+        from PIL import Image  # type: ignore[import-untyped]
+
+        preview = ctk.CTkToplevel(root)
+        preview.title(f"Concept {pkg.version} — {pkg.project_name}")
+        preview.geometry("900x590")
+        preview.attributes("-topmost", True)
+        with Image.open(png_path) as raw_im:
+            pil_img = raw_im.copy()
+        scale = min(860 / pil_img.width, 500 / pil_img.height, 1.0)
+        disp = (max(1, int(pil_img.width * scale)), max(1, int(pil_img.height * scale)))
+        ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=disp)
+        lbl = ctk.CTkLabel(preview, image=ctk_img, text="")
+        lbl.image = ctk_img  # type: ignore[attr-defined]
+        lbl.pack(padx=12, pady=(10, 6), expand=True)
+
+        brow = ctk.CTkFrame(preview, fg_color="transparent")
+        brow.pack(fill="x", padx=12, pady=(0, 10))
+
+        def open_board() -> None:
+            import os
+
+            if sys.platform == "win32":
+                os.startfile(str(png_path))  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["xdg-open", str(png_path)])
+
+        ctk.CTkButton(brow, text="Mở ảnh full", command=open_board, width=110).pack(side="left", padx=(0, 6))
+        ctk.CTkLabel(brow, text=str(png_path), anchor="w").pack(side="left", fill="x", expand=True)
+        ctk.CTkButton(brow, text="Đóng", command=preview.destroy, width=76, fg_color="#3b4252").pack(side="right")
+
+    def on_ai_generate_2_options() -> None:
+        sync_project_fields()
+        concepts_dir = config.resolve_export_dir() / "CONCEPTS"
+        existing = [p.version for p in list_concept_packages(concepts_dir) if p.project_name == current_project.project_name]
+        version = next_version_label(existing)
+        rooms_sum = "\n".join(
+            f"- {r.name}: {r.length_mm:.0f}x{r.width_mm:.0f}x{r.height_mm:.0f}mm ({r.area_m2:.1f}m2) {r.note}"
+            for r in current_project.rooms
+        )
+        iso_ctx = build_reference_context(store_dir=company_iso_dir)
+        brief_txt = concept_note_box.get("1.0", "end").strip()
+        fb_txt = client_fb_entry.get().strip()
+        prompt = build_concept_prompt(
+            project_name=current_project.project_name,
+            project_type=proj_type_var.get().strip() or "Đa công trình",
+            brief=brief_txt,
+            rooms_summary=rooms_sum,
+            iso_context=iso_ctx,
+            client_feedback=fb_txt,
+        )
+        c_ai_btn.configure(state="disabled", text="Đang lập 2 PA...")
+        append_log(f"Đang lập Concept {version} (PA1 chính / PA2 phụ) theo ISO công ty...")
+        cur_state = cad.get_drawing_state()
+        shot = latest_screenshot_b64.get("data")
+
+        def worker() -> None:
+            plan = executor.plan(prompt, screenshot_b64=shot, drawing_state=cur_state)
+
+            def done() -> None:
+                c_ai_btn.configure(state="normal", text="AI Lập 2 PA (PA1/PA2)")
+                pkg = parse_concept_reply(
+                    plan.reasoning,
+                    project_name=current_project.project_name,
+                    project_type=proj_type_var.get().strip() or "Đa công trình",
+                    version=version,
+                    brief=brief_txt,
+                    iso_note=f"{len(list_references(company_iso_dir))} file ISO" if iso_ctx else "",
+                    client_feedback=fb_txt,
+                )
+                latest_concept_pkg["pkg"] = pkg
+                base_var.set(pkg.selected_base)
+                json_p, md_p = save_concept_package(pkg, concepts_dir)
+                png_p = concepts_dir / f"{json_p.stem}.png"
+                render_concept_board(pkg, png_p)
+                append_log(
+                    f"Đã xuất Concept {version} ({pkg.selected_base} là Base):\n"
+                    f"- Ảnh trình khách: {png_p}\n- Bản tóm tắt: {md_p}"
+                )
+                show_concept_board_popup(pkg, png_p)
+
+            root.after(0, done)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def on_approve_base_to_3dnt() -> None:
+        pkg = latest_concept_pkg.get("pkg")
+        if pkg is not None:
+            pkg.selected_base = base_var.get()
+            pkg.status = "APPROVED"
+            concepts_dir = config.resolve_export_dir() / "CONCEPTS"
+            json_p, _ = save_concept_package(pkg, concepts_dir)
+            render_concept_board(pkg, concepts_dir / f"{json_p.stem}.png")
+            append_log(f"ĐÃ CHỐT BASE {pkg.selected_base} (Concept {pkg.version}) — chuyển sang 3. 3DNT!")
+        workflow_tabs.set("3. 3DNT")
+
     c_act = ctk.CTkFrame(tab_concept, fg_color="transparent")
     c_act.pack(fill="x", padx=6, pady=(4, 4))
-    ctk.CTkButton(c_act, text="Lưu Concept", command=on_save_project, width=106, height=32, fg_color="#2d6a4f").pack(side="left", padx=(0, 4))
-    ctk.CTkButton(c_act, text="Tạo ảnh gợi ý", command=lambda: on_generate_suggestion_image(), height=32, fg_color="#0f766e").pack(side="left", fill="x", expand=True, padx=4)
-    ctk.CTkButton(c_act, text="Sang 3DNT →", command=lambda: workflow_tabs.set("3. 3DNT"), width=116, height=32, fg_color="#1d4e89").pack(side="right", padx=(4, 0))
+    c_ai_btn = ctk.CTkButton(
+        c_act, text="AI Lập 2 PA (PA1/PA2)", command=on_ai_generate_2_options, height=32, fg_color="#2b6cb0"
+    )
+    c_ai_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
+    ctk.CTkButton(c_act, text="Lưu", command=on_save_project, width=52, height=32, fg_color="#3b4252").pack(side="left", padx=2)
+    ctk.CTkButton(c_act, text="Chốt Base → 3DNT", command=on_approve_base_to_3dnt, width=142, height=32, fg_color="#2d6a4f").pack(side="right", padx=(4, 0))
 
     # ---- TAB 3: VẼ 3DNT (KHO SKETCHUP & PDF 3DNT) ----
     ref3d_note_e = ctk.CTkEntry(
