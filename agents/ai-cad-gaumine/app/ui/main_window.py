@@ -530,12 +530,43 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         client_entry.delete(0, "end")
         client_entry.insert(0, loaded.client_name)
         concept_note_box.delete("1.0", "end")
-        concept_note_box.insert("1.0", loaded.concept_notes)
+        if loaded.concept_notes:
+            concept_note_box.insert("1.0", loaded.concept_notes)
         _reset_room_form()
         refresh_rooms_box()
         refresh_concept_history()
+        # Sync Concept & 3DNT derived state from the opened project's saved packages
+        latest_pkg = history_list[-1] if history_list else None
+        latest_concept_pkg["pkg"] = latest_pkg
+        client_fb_entry.delete(0, "end")
+        concept_swatches.clear()
+        if latest_pkg is not None:
+            proj_type_var.set(latest_pkg.project_type or "Đa công trình")
+            base_var.set(latest_pkg.selected_base or "PA1")
+            if latest_pkg.client_feedback:
+                client_fb_entry.insert(0, latest_pkg.client_feedback)
+            valid_sw = [x for x in latest_pkg.swatch_files if Path(x).is_file()]
+            concept_swatches.extend(valid_sw[:6])
+            swatch_btn.configure(
+                text=f"Swatch ({len(concept_swatches)})" if concept_swatches else "Ảnh vật liệu"
+            )
+        else:
+            proj_type_var.set("Đa công trình")
+            base_var.set("PA1")
+            swatch_btn.configure(text="Ảnh vật liệu")
+        approved_pkg = next((p for p in reversed(history_list) if p.status == "APPROVED"), None)
+        if approved_pkg is not None:
+            base_opt = next((o for o in approved_pkg.options if o.code == approved_pkg.selected_base), None)
+            summary_txt = f"{approved_pkg.project_name} — {approved_pkg.version} • Base {approved_pkg.selected_base}"
+            if base_opt is not None:
+                summary_txt += f": {base_opt.title}"
+            approved_banner_var.set(f"Concept đã chốt: {summary_txt}")
+        else:
+            approved_banner_var.set("Chưa chốt Concept Base (có thể chốt ở tab 2. Concept)")
         refresh_3dnt_tab()
-        append_log(f"Đã mở dự án: {loaded.project_name} ({len(loaded.rooms)} phòng).")
+        photo_note = f", {len(loaded.site_photos)} ảnh" if loaded.site_photos else ""
+        c_note = f", {len(history_list)} bản Concept" if history_list else ""
+        append_log(f"Đã mở dự án: {loaded.project_name} ({len(loaded.rooms)} phòng{photo_note}{c_note}).")
 
     def on_open_project() -> None:
         from tkinter import filedialog
