@@ -1,7 +1,15 @@
 """Project lifecycle package for the 4-stage studio workflow."""
 
 from .iso_qa import check_drawing_against_iso, parse_iso_layers
-from .models import ATTACH_DIRS, PlotInfo, ProjectData, RoomMeasurement, qcvn_max_coverage_pct, slugify_name
+from .models import (
+    ATTACH_DIRS,
+    PlotInfo,
+    ProjectData,
+    RoomMeasurement,
+    build_concept_handoff_summary,
+    qcvn_max_coverage_pct,
+    slugify_name,
+)
 from .sketch_markup import MarkupStroke, render_markup_png, save_markup_to_project
 from .sketch_parser import (
     build_land_title_prompt,
@@ -23,6 +31,7 @@ from .storage import (
 from .survey_drawer import (
     compute_room_positions,
     detect_openings,
+    detect_room_overlaps,
     draw_plot_boundary,
     draw_room_schedule_table,
     draw_survey_floorplan,
@@ -37,11 +46,13 @@ __all__ = [
     "ProjectData",
     "RoomMeasurement",
     "VIDEO_EXTENSIONS",
+    "build_concept_handoff_summary",
     "build_land_title_prompt",
     "build_sketch_prompt",
     "check_drawing_against_iso",
     "compute_room_positions",
     "detect_openings",
+    "detect_room_overlaps",
     "draw_plot_boundary",
     "draw_room_schedule_table",
     "draw_survey_floorplan",

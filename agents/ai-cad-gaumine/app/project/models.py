@@ -264,3 +264,40 @@ class ProjectData:
             plot=plot,
             project_mode=mode,
         )
+
+
+def build_concept_handoff_summary(project: ProjectData) -> str:
+    """Build a concise Vietnamese summary from Tab 1 (Xây mới / Cải tạo) to seed Tab 2 Concept."""
+    lines: list[str] = []
+    header = f"Dự án: {project.project_name}"
+    if project.client_name:
+        header += f" | KH: {project.client_name}"
+    lines.append(header)
+
+    if project.project_mode == "NEW":
+        p = project.plot
+        lines.append("Hạng mục: Xây mới")
+        if p.is_set:
+            line = f"Khu đất: {p.length_mm / 1000.0:.2f}×{p.width_mm / 1000.0:.2f}m = {p.area_m2:.1f} m²"
+            if p.target_build_m2 > 0:
+                chk = "đạt QCVN" if p.is_coverage_valid else f"vượt QCVN {p.max_coverage_pct:.0f}%"
+                line += f" | XD: {p.target_build_m2:.1f} m² ({p.coverage_pct:.1f}%, {chk}) | Sân: {p.yard_m2:.1f} m²"
+            else:
+                line += f" | Max QCVN: {p.max_build_m2:.1f} m² ({p.max_coverage_pct:.0f}%)"
+            lines.append(line)
+            if p.floors > 1:
+                san = f" | Tổng sàn ≈ {p.total_floor_m2:.1f} m²" if p.total_floor_m2 > 0 else ""
+                lines.append(f"Quy mô: {p.floors} tầng{san}")
+            if p.note:
+                lines.append(f"Ghi chú đất: {p.note}")
+    else:
+        total = round(sum(r.area_m2 for r in project.rooms), 2)
+        lines.append(f"Hạng mục: Cải tạo ({len(project.rooms)} phòng, tổng {total:.1f} m²)")
+        for r in project.rooms[:8]:
+            extra = f" — {r.note}" if r.note else ""
+            lines.append(f"- {r.name}: {r.length_mm / 1000.0:.2f}×{r.width_mm / 1000.0:.2f}m ({r.area_m2:.1f} m²){extra}")
+
+    if project.site_photos:
+        lines.append(f"File hiện trạng đính kèm: {len(project.site_photos)} file")
+    lines.append("Yêu cầu công năng / phong cách / ngân sách: ...")
+    return "\n".join(lines)

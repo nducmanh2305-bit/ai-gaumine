@@ -16,8 +16,10 @@ from app.project import (
     ProjectData,
     RoomMeasurement,
     VIDEO_EXTENSIONS,
+    build_concept_handoff_summary,
     build_land_title_prompt,
     build_sketch_prompt,
+    detect_room_overlaps,
     draw_survey_floorplan,
     export_survey_report,
     import_site_photos,
@@ -437,6 +439,10 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
                 )
                 pick_labels.append(f"{idx}. {r.name}")
             rooms_box.insert("end", f"→ Tổng: {total:.1f} m² | File hiện trạng: {len(ctx.current_project.site_photos)} file\n")
+            overlaps = detect_room_overlaps(ctx.current_project.rooms)
+            if overlaps:
+                pair_txt = ", ".join(f"{a} ↔ {b}" for a, b in overlaps[:3])
+                rooms_box.insert("end", f"⚠ Chồng lấn phòng: {pair_txt}\n")
             cur_val = room_pick_var.get()
             room_pick_menu.configure(values=pick_labels, state="normal")
             room_pick_var.set(cur_val if cur_val in pick_labels else pick_labels[-1])
@@ -891,12 +897,23 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         ctx.ctk.CTkButton(bar, text="Xóa nét", command=_clear, width=68, height=28, fg_color="#8b2635").pack(side="right", padx=2)
         ctx.ctk.CTkButton(bar, text="Hoàn tác", command=_undo, width=72, height=28, fg_color="#3b4252").pack(side="right", padx=2)
 
+    def on_go_to_concept() -> None:
+        sync_project_fields()
+        cur_note = ctx.concept_note_box.get("1.0", "end").strip()
+        is_placeholder = (not cur_note) or cur_note.startswith("Đề bài: công năng, phong cách")
+        if is_placeholder:
+            summary = build_concept_handoff_summary(ctx.current_project)
+            ctx.concept_note_box.delete("1.0", "end")
+            ctx.concept_note_box.insert("1.0", summary)
+            ctx.append_log("Đã tự động chuyển tóm tắt từ Tab 1 sang đề bài Concept.")
+        ctx.workflow_tabs.set("2. Concept")
+
     s1_act = ctx.ctk.CTkFrame(parent, fg_color="transparent")
     s1_act.pack(fill="x", padx=6, pady=(2, 4))
     draw_cad_btn = ctx.ctk.CTkButton(s1_act, text="Dựng mặt bằng CAD", command=on_draw_survey_cad, height=32)
     draw_cad_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
     ctx.ctk.CTkButton(s1_act, text="Vẽ tay", command=on_open_markup_pad, width=72, height=32, fg_color="#b45309", hover_color="#92400e").pack(side="left", padx=(0, 4))
-    ctx.ctk.CTkButton(s1_act, text="Sang Concept →", command=lambda: ctx.workflow_tabs.set("2. Concept"), width=118, height=32, fg_color="#1d4e89").pack(side="right")
+    ctx.ctk.CTkButton(s1_act, text="Sang Concept →", command=on_go_to_concept, width=118, height=32, fg_color="#1d4e89").pack(side="right")
 
     _ui_refs.update(
         {

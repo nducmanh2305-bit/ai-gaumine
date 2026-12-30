@@ -66,6 +66,26 @@ def compute_room_positions(
     return placed
 
 
+def detect_room_overlaps(
+    rooms: list[RoomMeasurement], origin: Point2D = (0.0, 0.0), tol_mm: float = 1.0
+) -> list[tuple[str, str]]:
+    """Return pairs of room names whose inner footprints overlap beyond ``tol_mm``."""
+    valid = [r for r in rooms if r.length_mm > 0 and r.width_mm > 0]
+    placed = compute_room_positions(valid, origin=origin)
+    overlaps: list[tuple[str, str]] = []
+    for i in range(len(placed)):
+        ra, ax, ay = placed[i]
+        ax2, ay2 = ax + float(ra.length_mm), ay + float(ra.width_mm)
+        for j in range(i + 1, len(placed)):
+            rb, bx, by = placed[j]
+            bx2, by2 = bx + float(rb.length_mm), by + float(rb.width_mm)
+            ox = min(ax2, bx2) - max(ax, bx)
+            oy = min(ay2, by2) - max(ay, by)
+            if ox > tol_mm and oy > tol_mm:
+                overlaps.append((ra.name, rb.name))
+    return overlaps
+
+
 def detect_openings(note: str) -> set[str]:
     """Detect schematic architectural symbols requested in a room's Vietnamese note."""
     low = (note or "").lower()

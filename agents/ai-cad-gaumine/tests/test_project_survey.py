@@ -484,6 +484,49 @@ class TestProjectSurvey(unittest.TestCase):
         p_over = PlotInfo(length_mm=20000.0, width_mm=5000.0, target_build_m2=95.0, floors=1)
         self.assertFalse(p_over.is_coverage_valid)
 
+    def test_overlap_detection_and_concept_handoff(self) -> None:
+        from app.project import PlotInfo, build_concept_handoff_summary, detect_room_overlaps
+
+        # Touching rooms sharing a wall do NOT overlap
+        touching = [
+            RoomMeasurement("Khách", 5000.0, 4000.0, x_mm=0.0, y_mm=0.0),
+            RoomMeasurement("Ngủ", 4000.0, 3500.0, x_mm=5110.0, y_mm=0.0),
+        ]
+        self.assertEqual(detect_room_overlaps(touching), [])
+
+        # Overlapping rooms are flagged
+        overlapping = [
+            RoomMeasurement("Khách", 5000.0, 4000.0, x_mm=0.0, y_mm=0.0),
+            RoomMeasurement("Ngủ", 4000.0, 3500.0, x_mm=3000.0, y_mm=1000.0),
+        ]
+        self.assertEqual(detect_room_overlaps(overlapping), [("Khách", "Ngủ")])
+
+        # Handoff summary for Xây mới
+        proj_new = ProjectData(
+            project_name="Hà Nội",
+            client_name="Gau",
+            project_mode="NEW",
+            plot=PlotInfo(length_mm=20000.0, width_mm=5000.0, target_build_m2=60.0, floors=2),
+            site_photos=["Thua_dat_100m2.pdf"],
+        )
+        s_new = build_concept_handoff_summary(proj_new)
+        self.assertIn("Xây mới", s_new)
+        self.assertIn("100.0 m²", s_new)
+        self.assertIn("60.0 m²", s_new)
+        self.assertIn("120.0 m²", s_new)
+        self.assertIn("1 file", s_new)
+
+        # Handoff summary for Cải tạo
+        proj_reno = ProjectData(
+            project_name="Căn hộ A1",
+            project_mode="RENOVATE",
+            rooms=touching,
+        )
+        s_reno = build_concept_handoff_summary(proj_reno)
+        self.assertIn("Cải tạo", s_reno)
+        self.assertIn("Khách", s_reno)
+        self.assertIn("34.0 m²", s_reno)
+
 
 if __name__ == "__main__":
     unittest.main()
