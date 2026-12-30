@@ -22,6 +22,7 @@ from app.config import (
 from app.concept import (
     ConceptPackage,
     build_concept_prompt,
+    export_concept_pdf,
     list_concept_packages,
     next_version_label,
     parse_concept_reply,
@@ -484,7 +485,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     ctk.CTkOptionMenu(c_top, variable=base_var, values=["PA1", "PA2"], width=72, height=28).pack(side="right")
     ctk.CTkLabel(c_top, text="Base:", width=38, anchor="e").pack(side="right", padx=(4, 2))
 
-    concept_note_box = ctk.CTkTextbox(tab_concept, height=92)
+    concept_note_box = ctk.CTkTextbox(tab_concept, height=82)
     concept_note_box.pack(fill="x", padx=6, pady=(4, 2))
     concept_note_box.insert("1.0", "Đề bài: công năng, phong cách, ngân sách dự kiến...")
 
@@ -492,18 +493,96 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         tab_concept,
         placeholder_text="Góp ý khách sửa (nếu có) — AI sẽ phân tích ưu/nhược & thuyết phục khách",
     )
-    client_fb_entry.pack(fill="x", padx=6, pady=(2, 4))
+    client_fb_entry.pack(fill="x", padx=6, pady=(2, 2))
+
+    concept_swatches: list[str] = []
+
+    def on_pick_swatches() -> None:
+        from tkinter import filedialog
+
+        paths = filedialog.askopenfilenames(
+            title="Chọn ảnh vật liệu mẫu (tối đa 6 ảnh)",
+            filetypes=[("Ảnh vật liệu", "*.jpg *.jpeg *.png *.webp *.bmp"), ("Tất cả file", "*.*")],
+        )
+        if not paths:
+            return
+        concept_swatches.clear()
+        concept_swatches.extend(list(paths)[:6])
+        swatch_btn.configure(text=f"Swatch ({len(concept_swatches)})")
+        append_log(f"Đã chọn {len(concept_swatches)} ảnh vật liệu thực tế cho Moodboard.")
+
+    c_mid = ctk.CTkFrame(tab_concept, fg_color="transparent")
+    c_mid.pack(fill="x", padx=6, pady=(2, 2))
+    swatch_btn = ctk.CTkButton(
+        c_mid, text="Ảnh vật liệu", command=on_pick_swatches, width=96, height=26, fg_color="#0f766e"
+    )
+    swatch_btn.pack(side="left", padx=(0, 6))
+
+    history_var = tk.StringVar(value="(Chưa có bản)")
+    history_map: dict[str, ConceptPackage] = {}
+
+    def refresh_concept_history() -> None:
+        concepts_dir = config.resolve_export_dir() / "CONCEPTS"
+        pkgs = [
+            p for p in list_concept_packages(concepts_dir)
+            if p.project_name.strip().lower() == current_project.project_name.strip().lower()
+        ]
+        history_map.clear()
+        if not pkgs:
+            history_menu.configure(values=["(Chưa có bản)"], state="disabled")
+            history_var.set("(Chưa có bản)")
+            return
+        labels: list[str] = []
+        for p in pkgs:
+            tag = " ★" if p.status == "APPROVED" else ""
+            lbl = f"{p.version} ({p.selected_base}){tag}"
+            history_map[lbl] = p
+            labels.append(lbl)
+        history_menu.configure(values=labels, state="normal")
+        history_var.set(labels[-1])
+
+    def on_view_history_concept() -> None:
+        pkg = history_map.get(history_var.get()) or latest_concept_pkg.get("pkg")
+        if pkg is None:
+            messagebox.showinfo("Chưa có Concept", "Hãy bấm 'AI Lập 2 PA (PA1/PA2)' để tạo bản V1 trước.")
+            return
+        latest_concept_pkg["pkg"] = pkg
+        base_var.set(pkg.selected_base)
+        concepts_dir = config.resolve_export_dir() / "CONCEPTS"
+        json_p, _ = save_concept_package(pkg, concepts_dir)
+        png_p = concepts_dir / f"{json_p.stem}.png"
+        render_concept_board(pkg, png_p, swatch_paths=concept_swatches or None)
+        show_concept_board_popup(pkg, png_p)
+
+    def on_export_concept_pdf_click() -> None:
+        pkg = history_map.get(history_var.get()) or latest_concept_pkg.get("pkg")
+        if pkg is None:
+            messagebox.showinfo("Chưa có Concept", "Hãy tạo hoặc chọn 1 phiên bản Concept trước khi xuất PDF.")
+            return
+        concepts_dir = config.resolve_export_dir() / "CONCEPTS"
+        json_p, _ = save_concept_package(pkg, concepts_dir)
+        pdf_p = concepts_dir / f"{json_p.stem}.pdf"
+        export_concept_pdf(pkg, pdf_p, swatch_paths=concept_swatches or None)
+        append_log(f"Đã xuất PDF Concept trình khách hàng:\n- {pdf_p}")
+        messagebox.showinfo("Đã xuất PDF Concept", f"Đã xuất file PDF:\n{pdf_p}")
+
+    history_menu = ctk.CTkOptionMenu(
+        c_mid, variable=history_var, values=["(Chưa có bản)"], width=130, height=26, state="disabled"
+    )
+    history_menu.pack(side="left", padx=(0, 4))
+    ctk.CTkButton(c_mid, text="Xem", command=on_view_history_concept, width=52, height=26, fg_color="#3b4252").pack(side="left", padx=2)
+    ctk.CTkButton(c_mid, text="Xuất PDF", command=on_export_concept_pdf_click, width=78, height=26, fg_color="#8b2635").pack(side="right")
 
     def show_concept_board_popup(pkg: ConceptPackage, png_path: Path) -> None:
         from PIL import Image  # type: ignore[import-untyped]
 
         preview = ctk.CTkToplevel(root)
         preview.title(f"Concept {pkg.version} — {pkg.project_name}")
-        preview.geometry("900x590")
+        preview.geometry("900x610")
         preview.attributes("-topmost", True)
         with Image.open(png_path) as raw_im:
             pil_img = raw_im.copy()
-        scale = min(860 / pil_img.width, 500 / pil_img.height, 1.0)
+        scale = min(860 / pil_img.width, 520 / pil_img.height, 1.0)
         disp = (max(1, int(pil_img.width * scale)), max(1, int(pil_img.height * scale)))
         ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=disp)
         lbl = ctk.CTkLabel(preview, image=ctk_img, text="")
@@ -521,7 +600,10 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
             else:
                 subprocess.Popen(["xdg-open", str(png_path)])
 
-        ctk.CTkButton(brow, text="Mở ảnh full", command=open_board, width=110).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(brow, text="Mở ảnh full", command=open_board, width=102).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            brow, text="Xuất PDF", command=on_export_concept_pdf_click, width=88, fg_color="#8b2635"
+        ).pack(side="left", padx=(0, 6))
         ctk.CTkLabel(brow, text=str(png_path), anchor="w").pack(side="left", fill="x", expand=True)
         ctk.CTkButton(brow, text="Đóng", command=preview.destroy, width=76, fg_color="#3b4252").pack(side="right")
 
@@ -568,7 +650,8 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
                 base_var.set(pkg.selected_base)
                 json_p, md_p = save_concept_package(pkg, concepts_dir)
                 png_p = concepts_dir / f"{json_p.stem}.png"
-                render_concept_board(pkg, png_p)
+                render_concept_board(pkg, png_p, swatch_paths=concept_swatches or None)
+                refresh_concept_history()
                 append_log(
                     f"Đã xuất Concept {version} ({pkg.selected_base} là Base):\n"
                     f"- Ảnh trình khách: {png_p}\n- Bản tóm tắt: {md_p}"
@@ -580,14 +663,22 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         threading.Thread(target=worker, daemon=True).start()
 
     def on_approve_base_to_3dnt() -> None:
-        pkg = latest_concept_pkg.get("pkg")
+        pkg = history_map.get(history_var.get()) or latest_concept_pkg.get("pkg")
         if pkg is not None:
             pkg.selected_base = base_var.get()
             pkg.status = "APPROVED"
             concepts_dir = config.resolve_export_dir() / "CONCEPTS"
             json_p, _ = save_concept_package(pkg, concepts_dir)
-            render_concept_board(pkg, concepts_dir / f"{json_p.stem}.png")
-            append_log(f"ĐÃ CHỐT BASE {pkg.selected_base} (Concept {pkg.version}) — chuyển sang 3. 3DNT!")
+            render_concept_board(pkg, concepts_dir / f"{json_p.stem}.png", swatch_paths=concept_swatches or None)
+            current_project.stage = "3DNT"
+            base_opt = next((o for o in pkg.options if o.code == pkg.selected_base), None)
+            summary_txt = f"{pkg.project_name} — {pkg.version} • Base {pkg.selected_base}"
+            if base_opt is not None:
+                summary_txt += f": {base_opt.title}"
+            approved_banner_var.set(f"Concept đã chốt: {summary_txt}")
+            save_project(current_project, projects_dir)
+            refresh_concept_history()
+            append_log(f"ĐÃ CHỐT BASE {pkg.selected_base} (Concept {pkg.version}) — chuyển dữ liệu sang 3. 3DNT!")
         workflow_tabs.set("3. 3DNT")
 
     c_act = ctk.CTkFrame(tab_concept, fg_color="transparent")
@@ -598,8 +689,13 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
     c_ai_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
     ctk.CTkButton(c_act, text="Lưu", command=on_save_project, width=52, height=32, fg_color="#3b4252").pack(side="left", padx=2)
     ctk.CTkButton(c_act, text="Chốt Base → 3DNT", command=on_approve_base_to_3dnt, width=142, height=32, fg_color="#2d6a4f").pack(side="right", padx=(4, 0))
+    refresh_concept_history()
 
     # ---- TAB 3: VẼ 3DNT (KHO SKETCHUP & PDF 3DNT) ----
+    approved_banner_var = tk.StringVar(value="Chưa chốt Concept Base (có thể chốt ở tab 2. Concept)")
+    ctk.CTkLabel(
+        tab_3dnt, textvariable=approved_banner_var, anchor="w", text_color="#9ec5fe"
+    ).pack(fill="x", padx=6, pady=(4, 0))
     ref3d_note_e = ctk.CTkEntry(
         tab_3dnt,
         placeholder_text="Ghi chú nhanh (VD: PN con gái AC trên cửa sổ, thoát về WC)",

@@ -34,9 +34,33 @@ def _load_font(size: int, bold: bool = False) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
-def render_concept_board(pkg: ConceptPackage, output_path: Path) -> Path:
-    """Render a side-by-side PA1/PA2 Moodboard + Functional Layout + Pros/Cons board."""
-    width, height = 1280, 760
+def _fit_cover(img: Image.Image, target_w: int, target_h: int) -> Image.Image:
+    """Resize and center-crop an image cleanly to fill a swatch box."""
+    src_w, src_h = img.size
+    if src_w <= 0 or src_h <= 0:
+        return img.resize((target_w, target_h))
+    scale = max(target_w / src_w, target_h / src_h)
+    nw, nh = max(1, int(src_w * scale)), max(1, int(src_h * scale))
+    resized = img.resize((nw, nh), Image.Resampling.LANCZOS)
+    left = (nw - target_w) // 2
+    top = (nh - target_h) // 2
+    return resized.crop((left, top, left + target_w, top + target_h))
+
+
+def _build_concept_canvas(
+    pkg: ConceptPackage,
+    swatch_paths: list[Path | str] | None = None,
+) -> Image.Image:
+    """Build the PIL canvas for a PA1/PA2 Moodboard + Functional Layout + Pros/Cons board."""
+    valid_swatches: list[Path] = []
+    if swatch_paths:
+        for p in swatch_paths[:6]:
+            sp = Path(p)
+            if sp.is_file():
+                valid_swatches.append(sp)
+
+    swatch_strip_h = 118 if valid_swatches else 0
+    width, height = 1280, 760 + swatch_strip_h
     pad = 32
     bg = (16, 20, 27)
     card_bg = (26, 33, 45)
@@ -53,6 +77,7 @@ def render_concept_board(pkg: ConceptPackage, output_path: Path) -> Path:
     f_head = _load_font(20, bold=True)
     f_label = _load_font(15, bold=True)
     f_body = _load_font(16)
+    f_cap = _load_font(12)
 
     canvas = Image.new("RGB", (width, height), bg)
     draw = ImageDraw.Draw(canvas)
@@ -137,8 +162,38 @@ def render_concept_board(pkg: ConceptPackage, output_path: Path) -> Path:
                 draw.text((x0 + 20, cy), ln, fill=text_main, font=f_body)
                 cy += 21
 
+    cur_y = card_top + card_h + 18
+
+    # Optional real material swatch thumbnails strip
+    if valid_swatches:
+        draw.rounded_rectangle(
+            [pad, cur_y, width - pad, cur_y + 102],
+            radius=10,
+            fill=card_bg,
+            outline=alt_outline,
+            width=2,
+        )
+        draw.text((pad + 18, cur_y + 8), "ẢNH VẬT LIỆU THỰC TẾ (MOODBOARD SWATCH)", fill=amber, font=f_cap)
+        sw_w, sw_h = 180, 62
+        sw_gap = 16
+        sx = pad + 18
+        sy = cur_y + 28
+        for sp in valid_swatches:
+            try:
+                with Image.open(sp) as im:
+                    thumb = _fit_cover(im.convert("RGB"), sw_w, sw_h)
+                canvas.paste(thumb, (sx, sy))
+                draw.rectangle([sx, sy, sx + sw_w, sy + sw_h], outline=base_outline, width=1)
+                cap = sp.stem[:20]
+                draw.rectangle([sx, sy + sw_h - 18, sx + sw_w, sy + sw_h], fill=(15, 23, 42))
+                draw.text((sx + 6, sy + sw_h - 16), cap, fill=text_main, font=f_cap)
+                sx += sw_w + sw_gap
+            except Exception:  # noqa: BLE001
+                continue
+        cur_y += swatch_strip_h
+
     # Bottom persuasion strip
-    by0 = card_top + card_h + 18
+    by0 = cur_y
     by1 = height - pad
     draw.rounded_rectangle([pad, by0, width - pad, by1], radius=10, fill=(24, 34, 48), outline=base_outline, width=2)
     draw.text((pad + 20, by0 + 14), "LUẬN ĐIỂM THUYẾT PHỤC KHÁCH HÀNG", fill=base_outline, font=f_label)
@@ -148,6 +203,28 @@ def render_concept_board(pkg: ConceptPackage, output_path: Path) -> Path:
         draw.text((pad + 20, sy), ln, fill=text_main, font=f_body)
         sy += 22
 
+    return canvas
+
+
+def render_concept_board(
+    pkg: ConceptPackage,
+    output_path: Path,
+    swatch_paths: list[Path | str] | None = None,
+) -> Path:
+    """Render a side-by-side PA1/PA2 Moodboard + Functional Layout + Pros/Cons PNG."""
+    canvas = _build_concept_canvas(pkg, swatch_paths=swatch_paths)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(output_path, format="PNG")
     return output_path
+
+
+def export_concept_pdf(
+    pkg: ConceptPackage,
+    output_pdf_path: Path,
+    swatch_paths: list[Path | str] | None = None,
+) -> Path:
+    """Export the Concept presentation board as a crisp 1-page PDF using Pillow."""
+    canvas = _build_concept_canvas(pkg, swatch_paths=swatch_paths)
+    output_pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(output_pdf_path, format="PDF", resolution=150.0)
+    return output_pdf_path

@@ -1,7 +1,7 @@
 """Concept stage models, prompt builder, storage, and visual board renderer."""
 
 from .models import ConceptOption, ConceptPackage, next_version_label
-from .moodboard_card import render_concept_board
+from .moodboard_card import export_concept_pdf, render_concept_board
 from .storage import (
     build_concept_prompt,
     list_concept_packages,
@@ -13,6 +13,7 @@ __all__ = [
     "ConceptOption",
     "ConceptPackage",
     "build_concept_prompt",
+    "export_concept_pdf",
     "list_concept_packages",
     "next_version_label",
     "parse_concept_reply",

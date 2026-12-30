@@ -76,6 +76,25 @@ class TestConceptEngine(unittest.TestCase):
         self.assertEqual(len(pkg.options), 2)
         self.assertEqual(pkg.selected_base, "PA1")
 
+    def test_swatches_and_pdf_export(self) -> None:
+        from app.concept import export_concept_pdf
+
+        pkg = parse_concept_reply("Nội dung thuần văn bản", project_name="Villa Q9")
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            swatch = t / "go_soi.jpg"
+            Image.new("RGB", (300, 200), (160, 120, 80)).save(swatch, format="JPEG")
+
+            png_sw = t / "board_sw.png"
+            render_concept_board(pkg, png_sw, swatch_paths=[swatch])
+            with Image.open(png_sw) as im:
+                self.assertGreater(im.height, 760)
+
+            pdf_p = t / "concept_v1.pdf"
+            export_concept_pdf(pkg, pdf_p, swatch_paths=[swatch])
+            self.assertTrue(pdf_p.is_file())
+            self.assertTrue(pdf_p.read_bytes().startswith(b"%PDF"))
+
 
 if __name__ == "__main__":
     unittest.main()
