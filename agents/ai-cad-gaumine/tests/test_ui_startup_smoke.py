@@ -131,6 +131,7 @@ class TestUiStartupSmoke(unittest.TestCase):
 
         bat_txt = bat.read_text(encoding="utf-8")
         self.assertIn("create_desktop_shortcut.ps1", bat_txt)
+        self.assertIn("C:\\AI_CAD_Gaumine", bat_txt)
         self.assertIn("OneDrive\\Desktop", bat_txt)
         self.assertIn("-m app.main", bat_txt)
         self.assertIn("\r\n", bat.read_bytes().decode("ascii"))
