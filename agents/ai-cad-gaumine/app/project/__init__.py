@@ -1,6 +1,6 @@
 """Project lifecycle package for the 4-stage studio workflow."""
 
-from .iso_qa import check_drawing_against_iso, fix_drawing_iso_layers, parse_iso_layers
+from .iso_qa import check_drawing_against_iso, parse_iso_layers
 from .models import ATTACH_DIRS, ProjectData, RoomMeasurement, slugify_name
 from .sketch_parser import (
     build_sketch_prompt,
@@ -28,7 +28,6 @@ __all__ = [
     "detect_openings",
     "draw_survey_floorplan",
     "encode_image_file_b64",
-    "fix_drawing_iso_layers",
     "import_site_photos",
     "import_site_video",
     "list_projects",

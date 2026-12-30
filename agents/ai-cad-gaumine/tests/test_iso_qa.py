@@ -53,42 +53,27 @@ class TestIsoQaAndElevation(unittest.TestCase):
         texts = [e.payload.get("text", "") for e in cad._entities if e.kind == "Text"]
         self.assertTrue(any("| H=+2.60m" in t for t in texts))
 
-    def test_fix_iso_layers_and_cassette_ducted_blocks(self) -> None:
-        from app.project import fix_drawing_iso_layers
+    def test_cassette_and_ducted_blocks(self) -> None:
+        cad = MockCadAdapter()
+        cad.connect()
 
-        with tempfile.TemporaryDirectory() as tmp:
-            iso_dir = Path(tmp)
-            (iso_dir / "Chuan_iso.md").write_text(
-                "- KT-TUONG (màu 7)\n- ME-AC-OUTDOOR (màu 3)\n",
-                encoding="utf-8",
-            )
-            cad = MockCadAdapter()
-            cad.connect()
-            cad.ensure_layer("ME-AC-OUTDOOR", color_index=1, set_active=False)
+        cs_res = draw_split_ac_1_to_1(
+            cad,
+            AcUnitSpec("AC03", "DAIKIN_FTKB50YVMV", 18000, ac_type="cassette"),
+            (0.0, 0.0),
+            (3000.0, 0.0),
+            (0.0, -2000.0),
+        )
+        self.assertTrue(cs_res.indoor_block.startswith("CS_"))
 
-            fix_res = fix_drawing_iso_layers(cad, iso_dir)
-            self.assertTrue(fix_res.ok)
-            self.assertEqual(fix_res.data["created"], ["KT-TUONG"])
-            self.assertEqual(fix_res.data["recolored"], ["ME-AC-OUTDOOR"])
-            self.assertTrue(check_drawing_against_iso(cad, iso_dir).ok)
-
-            cs_res = draw_split_ac_1_to_1(
-                cad,
-                AcUnitSpec("AC03", "DAIKIN_FTKB50YVMV", 18000, ac_type="cassette"),
-                (0.0, 0.0),
-                (3000.0, 0.0),
-                (0.0, -2000.0),
-            )
-            self.assertTrue(cs_res.indoor_block.startswith("CS_"))
-
-            og_res = draw_split_ac_1_to_1(
-                cad,
-                AcUnitSpec("AC04", "DAIKIN_FTKB60YVMV", 24000, ac_type="ducted"),
-                (0.0, 3000.0),
-                (3000.0, 3000.0),
-                (0.0, 1500.0),
-            )
-            self.assertTrue(og_res.indoor_block.startswith("OG_"))
+        og_res = draw_split_ac_1_to_1(
+            cad,
+            AcUnitSpec("AC04", "DAIKIN_FTKB60YVMV", 24000, ac_type="ducted"),
+            (0.0, 3000.0),
+            (3000.0, 3000.0),
+            (0.0, 1500.0),
+        )
+        self.assertTrue(og_res.indoor_block.startswith("OG_"))
 
 
 if __name__ == "__main__":

@@ -37,7 +37,6 @@ from app.project import (
     check_drawing_against_iso,
     draw_survey_floorplan,
     encode_image_file_b64,
-    fix_drawing_iso_layers,
     import_site_photos,
     import_site_video,
     load_project,
@@ -1596,17 +1595,7 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
         append_log(res.message)
         if res.ok:
             messagebox.showinfo("QA ISO đạt chuẩn", res.message)
-            return
-        issues = bool(res.data and (res.data.get("missing") or res.data.get("wrong_color")))
-        if issues and messagebox.askyesno(
-            "Kết quả QA ISO — Tự sửa?",
-            f"{res.message}\n\nBạn có muốn AI CAD Gaumine tự tạo/sửa các layer này theo đúng ISO không?",
-        ):
-            fix_res = fix_drawing_iso_layers(cad, company_iso_dir)
-            append_log(fix_res.message)
-            messagebox.showinfo("Đã đồng bộ ISO", fix_res.message)
-            refresh_state()
-        elif not issues:
+        else:
             messagebox.showwarning("Kết quả QA ISO", res.message)
 
     ctk.CTkButton(
