@@ -2,6 +2,8 @@
 customtkinter>=5.2.2
 mss>=9.0.1
 Pillow>=10.0.0
+pymupdf>=1.24.0
+pypdf>=4.0.0
 
 # AI Vision / LLM Client & MCP Server
 httpx>=0.27.0

@@ -95,6 +95,34 @@ def ensure_desktop_shortcut(
     return bat_path
 
 
+def _ensure_pdf_dependencies() -> str:
+    """Install pymupdf and pypdf into the active interpreter if missing."""
+    import importlib.util
+    import subprocess
+    import sys
+
+    missing = [
+        pkg
+        for mod, pkg in (("fitz", "pymupdf>=1.24.0"), ("pypdf", "pypdf>=4.0.0"))
+        if importlib.util.find_spec(mod) is None
+    ]
+    if not missing:
+        return ""
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-q", *missing],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return f" (Đã tự cài hỗ trợ PDF: {', '.join(missing)})"
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
 def update_from_github(
     target_agent_dir: Path | None = None,
     zip_url: str = GITHUB_ZIP_URL,
@@ -117,6 +145,7 @@ def update_from_github(
                         f.write(chunk)
             res = apply_zip_update(zip_path, agent_dir)
             if res.ok and sys.platform == "win32":
+                res.message += _ensure_pdf_dependencies()
                 shortcut = ensure_desktop_shortcut(agent_dir)
                 if shortcut is not None:
                     res.message += f" (Đã đảm bảo lối tắt: {shortcut.name})"
