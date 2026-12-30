@@ -125,7 +125,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
         sync_project_fields()
         p = ctx.current_project.plot
         if not p.is_set:
-            messagebox.showinfo("Chưa có số đo đất", "Hãy nhập Dài × Rộng đất (mm) hoặc bấm 'Đọc Sổ đỏ' trước.")
+            messagebox.showinfo("Chưa có số đo đất", "Hãy nhập Dài × Rộng đất (mm) hoặc bấm 'Check' trước.")
             return
         p.target_build_m2 = p.max_build_m2
         plot_xd_e.delete(0, "end")
@@ -188,7 +188,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
             )
 
             def finish() -> None:
-                land_btn.configure(state="normal", text="Đọc Sổ đỏ")
+                land_btn.configure(state="normal", text="Check")
                 parsed = parse_land_title(plan.reasoning)
                 if parsed is None:
                     msg = (
@@ -223,7 +223,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
 
     land_btn = ctx.ctk.CTkButton(
         plot_row,
-        text="Đọc Sổ đỏ",
+        text="Check",
         command=on_read_land_title,
         height=26,
         width=82,
@@ -414,7 +414,7 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
                 if p.note:
                     rooms_box.insert("end", f"Ghi chú đất: {p.note}\n")
             else:
-                rooms_box.insert("end", "(Chưa có số đo đất. Nhập Dài × Rộng hoặc bấm 'Đọc Sổ đỏ'.)\n")
+                rooms_box.insert("end", "(Chưa có số đo đất. Nhập Dài × Rộng hoặc bấm 'Check'.)\n")
             rooms_box.insert("end", f"→ File đính kèm hiện trạng: {len(ctx.current_project.site_photos)} file\n")
             return
 
