@@ -34,28 +34,31 @@ def compute_room_positions(
         return placed
 
     placed_by_name: dict[str, tuple[RoomMeasurement, float, float]] = {}
-    first = rooms[0]
-    first_entry = (first, float(origin[0]), float(origin[1]))
-    placed.append(first_entry)
-    placed_by_name[first.name.strip().lower()] = first_entry
+    ox, oy = float(origin[0]), float(origin[1])
 
-    for room in rooms[1:]:
-        anchor_key = (room.anchor_room or "").strip().lower()
-        anchor_r, anchor_x, anchor_y = placed_by_name.get(anchor_key, placed[-1])
-        wall = max(float(room.wall_mm), float(anchor_r.wall_mm))
-        direction = (room.attach_dir or "RIGHT").upper()
-        if direction == "LEFT":
-            rx = anchor_x - wall - float(room.length_mm)
-            ry = anchor_y
-        elif direction == "TOP":
-            rx = anchor_x
-            ry = anchor_y + float(anchor_r.width_mm) + wall
-        elif direction == "BOTTOM":
-            rx = anchor_x
-            ry = anchor_y - wall - float(room.width_mm)
-        else:  # RIGHT (default)
-            rx = anchor_x + float(anchor_r.length_mm) + wall
-            ry = anchor_y
+    for idx, room in enumerate(rooms):
+        if room.x_mm is not None and room.y_mm is not None:
+            rx = ox + float(room.x_mm)
+            ry = oy + float(room.y_mm)
+        elif idx == 0:
+            rx, ry = ox, oy
+        else:
+            anchor_key = (room.anchor_room or "").strip().lower()
+            anchor_r, anchor_x, anchor_y = placed_by_name.get(anchor_key, placed[-1])
+            wall = max(float(room.wall_mm), float(anchor_r.wall_mm))
+            direction = (room.attach_dir or "RIGHT").upper()
+            if direction == "LEFT":
+                rx = anchor_x - wall - float(room.length_mm)
+                ry = anchor_y
+            elif direction == "TOP":
+                rx = anchor_x
+                ry = anchor_y + float(anchor_r.width_mm) + wall
+            elif direction == "BOTTOM":
+                rx = anchor_x
+                ry = anchor_y - wall - float(room.width_mm)
+            else:  # RIGHT (default)
+                rx = anchor_x + float(anchor_r.length_mm) + wall
+                ry = anchor_y
         entry = (room, rx, ry)
         placed.append(entry)
         placed_by_name[room.name.strip().lower()] = entry

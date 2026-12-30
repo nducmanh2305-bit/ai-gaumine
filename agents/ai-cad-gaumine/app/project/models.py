@@ -34,6 +34,8 @@ class RoomMeasurement:
     door_edge: str = "BOTTOM"
     window_edge: str = "TOP"
     anchor_room: str = ""
+    x_mm: float | None = None
+    y_mm: float | None = None
 
     @property
     def area_m2(self) -> float:
@@ -59,6 +61,16 @@ class RoomMeasurement:
             wall = 110.0
         if wall <= 0:
             wall = 110.0
+
+        def _opt_float(key: str) -> float | None:
+            raw = data.get(key)
+            if raw is None or raw == "":
+                return None
+            try:
+                return float(raw)
+            except (TypeError, ValueError):
+                return None
+
         return cls(
             name=str(data.get("name", "Phòng")).strip() or "Phòng",
             length_mm=float(data.get("length_mm", 4000.0)),
@@ -70,6 +82,8 @@ class RoomMeasurement:
             door_edge=door_edge,
             window_edge=window_edge,
             anchor_room=str(data.get("anchor_room", "")).strip(),
+            x_mm=_opt_float("x_mm"),
+            y_mm=_opt_float("y_mm"),
         )
 
 

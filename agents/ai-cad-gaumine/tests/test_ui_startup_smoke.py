@@ -36,6 +36,9 @@ class _FakeWidget:
     def pack(self, *args: object, **kwargs: object) -> None:
         pass
 
+    def pack_forget(self) -> None:
+        pass
+
     def grid(self, *args: object, **kwargs: object) -> None:
         pass
 

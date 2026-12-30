@@ -114,20 +114,20 @@ def encode_image_file_b64(image_path: Path | str, max_width: int = 1600) -> str:
 
 
 def build_sketch_prompt() -> str:
-    """Build a crisp Vietnamese prompt to extract room measurements from a hand sketch."""
+    """Build a crisp Vietnamese prompt to extract room measurements and (x, y) layout from a sketch or PDF."""
     return (
-        "Hãy đọc kỹ ảnh chụp PHÁC THẢO TAY mặt bằng hiện trạng này (KHÔNG chạy tool CAD, để actions=[]). "
+        "Hãy đọc kỹ ảnh / PDF mặt bằng hiện trạng này (KHÔNG chạy tool CAD, để actions=[]). "
         "Trích xuất danh sách từng phòng với kích thước (đổi sang đơn vị mm; nếu ghi 4.5m thì ghi 4500), "
+        "VỊ TRÍ TỌA ĐỘ GÓC DƯỚI-TRÁI (x_mm, y_mm) của từng phòng tính từ gốc (0, 0) là góc dưới-trái mặt bằng tổng thể, "
         "chiều cao trần (mặc định 3000 nếu không ghi), độ dày tường (110 hoặc 220 mm), "
-        "hướng ghép phòng tiếp theo so với phòng mốc (attach_dir: RIGHT / LEFT / TOP / BOTTOM, anchor_room: tên phòng mốc nếu ghép chữ L/T hoặc '' nếu nối tiếp), "
         "cạnh đặt cửa đi/cửa sổ (door_edge, window_edge: TOP / BOTTOM / LEFT / RIGHT), "
         "và ghi chú cửa đi, cửa sổ, cột, dầm, hộp kỹ thuật kèm kích thước nếu có (VD: 'cột 220x400', 'dầm 200x350', 'hkt 400x600').\n"
         "Trong trường 'reasoning', BẮT BUỘC trả về đúng 1 khối JSON:\n"
         "```json\n"
         "{\n"
         '  "rooms": [\n'
-        '    {"name": "Phòng khách", "length_mm": 5000, "width_mm": 4000, "height_mm": 3000, "wall_mm": 110, "attach_dir": "RIGHT", "anchor_room": "", "door_edge": "BOTTOM", "window_edge": "TOP", "note": "cửa đi chính, cửa sổ"},\n'
-        '    {"name": "PN Master", "length_mm": 4000, "width_mm": 3500, "height_mm": 3000, "wall_mm": 110, "attach_dir": "RIGHT", "anchor_room": "Phòng khách", "door_edge": "LEFT", "window_edge": "TOP", "note": "cửa đi, hkt 400x600"}\n'
+        '    {"name": "Phòng khách", "x_mm": 0, "y_mm": 0, "length_mm": 5000, "width_mm": 4000, "height_mm": 3000, "wall_mm": 110, "door_edge": "BOTTOM", "window_edge": "TOP", "note": "cửa đi chính, cửa sổ"},\n'
+        '    {"name": "PN Master", "x_mm": 5110, "y_mm": 0, "length_mm": 4000, "width_mm": 3500, "height_mm": 3000, "wall_mm": 110, "door_edge": "LEFT", "window_edge": "TOP", "note": "cửa đi, hkt 400x600"}\n'
         "  ]\n"
         "}\n"
         "```"
@@ -187,6 +187,27 @@ def parse_sketch_rooms(raw_text: str) -> list[RoomMeasurement]:
             window_edge = str(item.get("window_edge", "TOP")).strip().upper()
             if window_edge not in ATTACH_DIRS:
                 window_edge = "TOP"
+            raw_len = item.get("length_mm")
+            raw_wid = item.get("width_mm")
+            is_meters = False
+            for rv in (raw_len, raw_wid):
+                try:
+                    fv = float(rv)  # type: ignore[arg-type]
+                    if 0 < fv < 50.0:
+                        is_meters = True
+                        break
+                except (TypeError, ValueError):
+                    pass
+            coord_scale = 1000.0 if is_meters else 1.0
+
+            def _opt_coord(val: Any) -> float | None:
+                if val is None or val == "":
+                    return None
+                try:
+                    return round(float(val) * coord_scale, 1)
+                except (TypeError, ValueError):
+                    return None
+
             rooms.append(
                 RoomMeasurement(
                     name=name,
@@ -199,6 +220,8 @@ def parse_sketch_rooms(raw_text: str) -> list[RoomMeasurement]:
                     door_edge=door_edge,
                     window_edge=window_edge,
                     anchor_room=str(item.get("anchor_room", "")).strip(),
+                    x_mm=_opt_coord(item.get("x_mm")),
+                    y_mm=_opt_coord(item.get("y_mm")),
                 )
             )
         if rooms:

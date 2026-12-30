@@ -411,6 +411,38 @@ class TestProjectSurvey(unittest.TestCase):
             self.assertGreater(out.stat().st_size, 500)
             self.assertIn(out.name, proj.site_photos)
 
+    def test_explicit_room_coordinates_and_sketch_xy(self) -> None:
+        from app.project import compute_room_positions, parse_sketch_rooms
+
+        # 1. Explicit (x_mm, y_mm) roundtrip via dict
+        r = RoomMeasurement("Khách", 5000.0, 4000.0, 3000.0, x_mm=100.0, y_mm=200.0)
+        loaded = RoomMeasurement.from_dict(r.to_dict())
+        self.assertEqual((loaded.x_mm, loaded.y_mm), (100.0, 200.0))
+
+        # 2. compute_room_positions honors explicit coords directly
+        rooms = [
+            RoomMeasurement("Khách", 5000.0, 4000.0, x_mm=0.0, y_mm=0.0),
+            RoomMeasurement("Ngủ", 4000.0, 3500.0, x_mm=0.0, y_mm=4110.0),
+            RoomMeasurement("WC", 2000.0, 1800.0, x_mm=5110.0, y_mm=4110.0),
+        ]
+        placed = compute_room_positions(rooms, origin=(1000.0, 2000.0))
+        self.assertEqual((placed[0][1], placed[0][2]), (1000.0, 2000.0))
+        self.assertEqual((placed[1][1], placed[1][2]), (1000.0, 6110.0))
+        self.assertEqual((placed[2][1], placed[2][2]), (6110.0, 6110.0))
+
+        # 3. parse_sketch_rooms reads x_mm/y_mm in both mm and meter shorthand
+        parsed_mm = parse_sketch_rooms(
+            '```json\n{"rooms":[{"name":"Khách","x_mm":0,"y_mm":0,"length_mm":5000,"width_mm":4000},'
+            '{"name":"Bếp","x_mm":5110,"y_mm":0,"length_mm":4000,"width_mm":3500}]}\n```'
+        )
+        self.assertEqual((parsed_mm[1].x_mm, parsed_mm[1].y_mm), (5110.0, 0.0))
+
+        parsed_m = parse_sketch_rooms(
+            '```json\n{"rooms":[{"name":"Khách","x_mm":0,"y_mm":0,"length_mm":5.0,"width_mm":4.0},'
+            '{"name":"Ngủ","x_mm":0,"y_mm":4.11,"length_mm":4.0,"width_mm":3.5}]}\n```'
+        )
+        self.assertEqual((parsed_m[1].x_mm, parsed_m[1].y_mm), (0.0, 4110.0))
+
 
 if __name__ == "__main__":
     unittest.main()
