@@ -12,6 +12,7 @@ from .base import (
     LayerInfo,
     LengthSummary,
     Point2D,
+    QaIssuesSummary,
 )
 
 
@@ -699,3 +700,69 @@ class Win32ComCadAdapter(CadAdapter):
             )
         except Exception as exc:  # noqa: BLE001
             return ActionResult(ok=False, message=f"Không chuyển được tab: {exc}")
+
+    def inspect_qa_issues(self) -> QaIssuesSummary:
+        """Read-only ModelSpace scan via COM for dim overrides, non-ByLayer, and duplicate blocks."""
+        if not self.is_connected():
+            return QaIssuesSummary()
+        doc = self._doc()
+        max_samples = 10
+        dim_override_count = 0
+        dim_override_samples: list[str] = []
+        non_bylayer_count = 0
+        non_bylayer_samples: list[str] = []
+        block_locations: dict[tuple[str, float, float], int] = {}
+
+        for ent in doc.ModelSpace:
+            try:
+                obj_name = str(getattr(ent, "ObjectName", ""))
+                layer = str(getattr(ent, "Layer", ""))
+            except Exception:  # noqa: BLE001
+                continue
+
+            if "Dimension" in obj_name:
+                try:
+                    override_text = str(getattr(ent, "TextOverride", "") or "").strip()
+                    if override_text and override_text != "<>":
+                        dim_override_count += 1
+                        if len(dim_override_samples) < max_samples:
+                            dim_override_samples.append(f"{layer}: '{override_text}'")
+                except Exception:  # noqa: BLE001
+                    pass
+
+            try:
+                color = int(getattr(ent, "Color", 256))
+                if color != 256:  # 256 = acByLayer
+                    non_bylayer_count += 1
+                    if len(non_bylayer_samples) < max_samples:
+                        non_bylayer_samples.append(f"{obj_name}@{layer} (ACI {color})")
+            except Exception:  # noqa: BLE001
+                pass
+
+            if obj_name == "AcDbBlockReference":
+                try:
+                    name = str(getattr(ent, "EffectiveName", getattr(ent, "Name", "")))
+                    if name and not name.startswith("*"):
+                        pos = getattr(ent, "InsertionPoint", None)
+                        if pos is not None:
+                            key = (name, round(float(pos[0]), 1), round(float(pos[1]), 1))
+                            block_locations[key] = block_locations.get(key, 0) + 1
+                except Exception:  # noqa: BLE001
+                    pass
+
+        duplicate_block_count = 0
+        duplicate_block_samples: list[str] = []
+        for (name, rx, ry), cnt in sorted(block_locations.items()):
+            if cnt > 1:
+                duplicate_block_count += cnt - 1
+                if len(duplicate_block_samples) < max_samples:
+                    duplicate_block_samples.append(f"{name} @ ({rx:.1f}, {ry:.1f}) x{cnt}")
+
+        return QaIssuesSummary(
+            dim_override_count=dim_override_count,
+            dim_override_samples=dim_override_samples,
+            non_bylayer_count=non_bylayer_count,
+            non_bylayer_samples=non_bylayer_samples,
+            duplicate_block_count=duplicate_block_count,
+            duplicate_block_samples=duplicate_block_samples,
+        )

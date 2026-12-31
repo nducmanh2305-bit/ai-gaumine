@@ -75,6 +75,123 @@ class TestIsoQaAndElevation(unittest.TestCase):
         )
         self.assertTrue(og_res.indoor_block.startswith("OG_"))
 
+    def test_missing_iso_hint_points_to_settings_iso(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            iso_dir = Path(tmp)
+            cad = MockCadAdapter()
+            cad.connect()
+            res = check_drawing_against_iso(cad, iso_dir)
+            self.assertFalse(res.ok)
+            self.assertIn("'Cài đặt' → 'ISO'", res.message)
+            self.assertNotIn("Nạp ISO công ty", res.message)
+
+    def test_qa_checks_dim_override_non_bylayer_and_duplicate_blocks_readonly(self) -> None:
+        from app.cad_bridge.mock_adapter import _MockEntity
+
+        with tempfile.TemporaryDirectory() as tmp:
+            iso_dir = Path(tmp)
+            (iso_dir / "Mau_iso.md").write_text(
+                "- 0 (màu 7)\n"
+                "- A-WALL (màu 1)\n"
+                "- A-FURN (màu 3)\n"
+                "- A-DIM (màu 2)\n",
+                encoding="utf-8",
+            )
+            cad = MockCadAdapter()
+            cad.connect()
+
+            # Clean drawing passes all layer + QA checks
+            clean_res = check_drawing_against_iso(cad, iso_dir)
+            self.assertTrue(clean_res.ok)
+            self.assertEqual(clean_res.data["dim_overrides"]["count"], 0)
+            self.assertEqual(clean_res.data["non_bylayer"]["count"], 0)
+            self.assertEqual(clean_res.data["duplicate_blocks"]["count"], 0)
+
+            # Inject 1 dim override, 1 non-ByLayer entity, and 2 overlapping blocks
+            cad._entities.append(
+                _MockEntity(kind="DimAligned", layer="A-DIM", payload={"dimension_text": "3000"})
+            )
+            cad._entities.append(
+                _MockEntity(kind="DimAligned", layer="A-DIM", payload={"dimension_text": "<>"})
+            )
+            cad._entities.append(
+                _MockEntity(kind="Line", layer="A-WALL", payload={"start": (0.0, 0.0), "end": (100.0, 0.0), "color": 1})
+            )
+            cad._entities.append(
+                _MockEntity(kind="BlockReference", layer="A-FURN", payload={"name": "AC01", "position": (100.04, 200.04)})
+            )
+            cad._entities.append(
+                _MockEntity(kind="BlockReference", layer="A-FURN", payload={"name": "AC01", "position": (100.01, 199.98)})
+            )
+            before_count = len(cad._entities)
+
+            res = check_drawing_against_iso(cad, iso_dir)
+            self.assertFalse(res.ok)
+            self.assertEqual(len(cad._entities), before_count)  # strictly read-only
+            self.assertEqual(res.data["dim_overrides"]["count"], 1)
+            self.assertIn("3000", res.data["dim_overrides"]["samples"][0])
+            self.assertEqual(res.data["non_bylayer"]["count"], 1)
+            self.assertIn("ACI 1", res.data["non_bylayer"]["samples"][0])
+            self.assertEqual(res.data["duplicate_blocks"]["count"], 1)
+            self.assertIn("AC01 @ (100.0, 200.0) x2", res.data["duplicate_blocks"]["samples"][0])
+            self.assertIn("Dim sửa chữ (1)", res.message)
+            self.assertIn("Màu không ByLayer (1)", res.message)
+            self.assertIn("Block trùng tọa độ (1)", res.message)
+
+    def test_dotnet_ipc_inspect_qa_issues(self) -> None:
+        import json
+        from app.cad_bridge.dotnet_ipc import DotNetIpcCadAdapter
+
+        class _FakeTransport:
+            def __init__(self) -> None:
+                self.methods: list[str] = []
+
+            def open(self, pipe_name: str, timeout: float) -> None:
+                pass
+
+            def close(self) -> None:
+                pass
+
+            def send_and_receive(self, payload_line: bytes, timeout: float) -> bytes:
+                req = json.loads(payload_line.decode("utf-8"))
+                self.methods.append(req["method"])
+                if req["method"] == "cad.ping":
+                    result = {
+                        "session_id": "s1",
+                        "document_id": "d1",
+                        "process_id": 123,
+                        "acad_version": "2027",
+                        "read_only": True,
+                        "bridge_level": "L0",
+                    }
+                else:
+                    result = {
+                        "session_id": "s1",
+                        "document_id": "d1",
+                        "dim_override_count": 2,
+                        "dim_override_samples": ["A-DIM: '2500'"],
+                        "non_bylayer_count": 3,
+                        "non_bylayer_samples": ["Line@0 (ACI 1)"],
+                        "duplicate_block_count": 1,
+                        "duplicate_block_samples": ["AC01 @ (10.0, 20.0) x2"],
+                    }
+                resp = {
+                    "jsonrpc": "2.0",
+                    "id": req["id"],
+                    "protocol_version": "1.0",
+                    "result": result,
+                }
+                return json.dumps(resp).encode("utf-8")
+
+        transport = _FakeTransport()
+        adapter = DotNetIpcCadAdapter(r"\\.\pipe\gaumine-cad-test", transport=transport)
+        self.assertTrue(adapter.connect().ok)
+        qa = adapter.inspect_qa_issues()
+        self.assertEqual(transport.methods[-1], "cad.inspect_qa_issues")
+        self.assertEqual(qa.dim_override_count, 2)
+        self.assertEqual(qa.non_bylayer_count, 3)
+        self.assertEqual(qa.duplicate_block_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

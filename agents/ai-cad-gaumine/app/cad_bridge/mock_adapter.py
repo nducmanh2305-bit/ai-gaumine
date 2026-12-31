@@ -14,6 +14,7 @@ from .base import (
     LayerInfo,
     LengthSummary,
     Point2D,
+    QaIssuesSummary,
 )
 
 
@@ -402,3 +403,51 @@ class MockCadAdapter(CadAdapter):
             return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
         self._drawing_name = drawing_name
         return ActionResult(ok=True, message=f"Đã chuyển sang tab '{drawing_name}'.")
+
+    def inspect_qa_issues(self) -> QaIssuesSummary:
+        if not self._connected:
+            return QaIssuesSummary()
+        max_samples = 10
+        dim_override_count = 0
+        dim_override_samples: list[str] = []
+        non_bylayer_count = 0
+        non_bylayer_samples: list[str] = []
+        block_locations: dict[tuple[str, float, float], int] = {}
+
+        for ent in self._entities:
+            if ent.kind.startswith("Dim"):
+                override_text = str(ent.payload.get("dimension_text", "") or "").strip()
+                if override_text and override_text != "<>":
+                    dim_override_count += 1
+                    if len(dim_override_samples) < max_samples:
+                        dim_override_samples.append(f"{ent.layer}: '{override_text}'")
+
+            color = ent.payload.get("color", ent.payload.get("color_index", 256))
+            if color is not None and int(color) != 256:
+                non_bylayer_count += 1
+                if len(non_bylayer_samples) < max_samples:
+                    non_bylayer_samples.append(f"{ent.kind}@{ent.layer} (ACI {int(color)})")
+
+            if ent.kind == "BlockReference":
+                name = str(ent.payload.get("name", ""))
+                pos = ent.payload.get("position")
+                if name and not name.startswith("*") and pos is not None:
+                    key = (name, round(float(pos[0]), 1), round(float(pos[1]), 1))
+                    block_locations[key] = block_locations.get(key, 0) + 1
+
+        duplicate_block_count = 0
+        duplicate_block_samples: list[str] = []
+        for (name, rx, ry), cnt in sorted(block_locations.items()):
+            if cnt > 1:
+                duplicate_block_count += cnt - 1
+                if len(duplicate_block_samples) < max_samples:
+                    duplicate_block_samples.append(f"{name} @ ({rx:.1f}, {ry:.1f}) x{cnt}")
+
+        return QaIssuesSummary(
+            dim_override_count=dim_override_count,
+            dim_override_samples=dim_override_samples,
+            non_bylayer_count=non_bylayer_count,
+            non_bylayer_samples=non_bylayer_samples,
+            duplicate_block_count=duplicate_block_count,
+            duplicate_block_samples=duplicate_block_samples,
+        )

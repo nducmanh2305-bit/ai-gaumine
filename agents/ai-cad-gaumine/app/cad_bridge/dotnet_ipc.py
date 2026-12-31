@@ -27,6 +27,7 @@ from app.cad_bridge.base import (
     LayerInfo,
     LengthSummary,
     Point2D,
+    QaIssuesSummary,
 )
 
 
@@ -42,6 +43,7 @@ ALLOWED_IPC_METHODS: frozenset[str] = frozenset(
         "cad.list_open_documents",
         "cad.pick_point",
         "cad.pick_polyline_points",
+        "cad.inspect_qa_issues",
     }
 )
 
@@ -78,6 +80,7 @@ DEFAULT_TIMEOUTS: dict[str, float] = {
     "cad.get_drawing_state": 5.0,
     "cad.count_blocks": 15.0,
     "cad.sum_lengths_by_layer": 15.0,
+    "cad.inspect_qa_issues": 15.0,
 }
 
 
@@ -659,6 +662,20 @@ class DotNetIpcCadAdapter(CadAdapter):
         """Explicit alias returning millimeter-normalized lengths (single conversion)."""
         meta, raw_items = self.sum_lengths_by_layer_raw(layer_filter=layer_filter)
         return normalize_lengths_to_mm(raw_items, meta)
+
+    def inspect_qa_issues(self) -> QaIssuesSummary:
+        """Read-only ModelSpace QA scan via cad.inspect_qa_issues L0 IPC."""
+        if not self._connected:
+            raise IpcBridgeError("NOT_CONNECTED", "Chưa kết nối tới cầu nối .NET IPC.")
+        result = self._call_rpc("cad.inspect_qa_issues", {}, require_doc_id=True)
+        return QaIssuesSummary(
+            dim_override_count=int(result.get("dim_override_count", 0)),
+            dim_override_samples=[str(s) for s in result.get("dim_override_samples", [])],
+            non_bylayer_count=int(result.get("non_bylayer_count", 0)),
+            non_bylayer_samples=[str(s) for s in result.get("non_bylayer_samples", [])],
+            duplicate_block_count=int(result.get("duplicate_block_count", 0)),
+            duplicate_block_samples=[str(s) for s in result.get("duplicate_block_samples", [])],
+        )
 
     # --- L1 Typed Atomic Write Methods (only when allow_l1_write=True and server is L1) ---
 

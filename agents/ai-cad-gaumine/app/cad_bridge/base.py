@@ -49,6 +49,16 @@ class ActionResult:
     data: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass
+class QaIssuesSummary:
+    dim_override_count: int = 0
+    dim_override_samples: list[str] = field(default_factory=list)
+    non_bylayer_count: int = 0
+    non_bylayer_samples: list[str] = field(default_factory=list)
+    duplicate_block_count: int = 0
+    duplicate_block_samples: list[str] = field(default_factory=list)
+
+
 class CadAdapter(ABC):
     """Platform-independent contract for controlling AutoCAD."""
 
@@ -184,3 +194,7 @@ class CadAdapter(ABC):
     def end_undo_group(self) -> ActionResult:
         """Close the active Undo group."""
         return ActionResult(ok=True, message="Undo group ended.")
+
+    def inspect_qa_issues(self) -> QaIssuesSummary:
+        """Read-only ModelSpace scan for dim overrides, non-ByLayer colors, and duplicate blocks."""
+        return QaIssuesSummary()

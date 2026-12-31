@@ -130,6 +130,7 @@ public sealed class BridgeDispatcher
                     "cad.list_open_documents" => _provider.ListOpenDocuments(),
                     "cad.pick_point" => DispatchPickPoint(_provider, expectedDocId!, paramsEl, hasParams),
                     "cad.pick_polyline_points" => DispatchPickPolylinePoints(_provider, expectedDocId!, paramsEl, hasParams),
+                    "cad.inspect_qa_issues" => _provider.InspectQaIssues(expectedDocId!),
                     "cad.ensure_layer" => _writeProvider!.EnsureLayer(
                         expectedDocId!,
                         GetRequiredString(paramsEl, hasParams, "name"),

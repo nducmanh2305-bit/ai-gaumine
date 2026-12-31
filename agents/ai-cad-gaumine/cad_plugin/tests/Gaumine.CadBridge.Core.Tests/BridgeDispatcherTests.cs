@@ -66,6 +66,20 @@ public sealed class BridgeDispatcherTests
                 false,
                 new[] { new[] { startPoint.X + 100.0, startPoint.Y }, new[] { startPoint.X + 100.0, startPoint.Y + 200.0 } });
         }
+
+        public QaIssuesResult InspectQaIssues(string expectedDocumentId)
+        {
+            CheckDoc(expectedDocumentId);
+            return new QaIssuesResult(
+                SessionId,
+                ActiveDocId,
+                DimOverrideCount: 2,
+                DimOverrideSamples: new[] { "A-DIM: '3000'", "A-DIM: '1200'" },
+                NonBylayerCount: 1,
+                NonBylayerSamples: new[] { "Line@A-WALL (ACI 1)" },
+                DuplicateBlockCount: 1,
+                DuplicateBlockSamples: new[] { "AC_UNIT @ (100.0, 200.0) x2" });
+        }
     }
 
     private sealed class GuardedUiDispatcher : IUiThreadDispatcher
@@ -210,5 +224,26 @@ public sealed class BridgeDispatcherTests
         var pts = poly.RootElement.GetProperty("result").GetProperty("points");
         Assert.Equal(2, pts.GetArrayLength());
         Assert.Equal(110.0, pts[0][0].GetDouble());
+    }
+
+    [Fact]
+    public void InspectQaIssuesDispatchesAndEnforcesDocId()
+    {
+        var d = new BridgeDispatcher(new FakeReadProvider());
+
+        var missingDoc = JsonDocument.Parse(d.HandleLine(
+            """{"jsonrpc":"2.0","id":"30","protocol_version":"1.0","session_id":"sess-abc","method":"cad.inspect_qa_issues","params":{}}"""));
+        Assert.Equal("DOC_ID_MISSING", missingDoc.RootElement.GetProperty("error").GetProperty("data").GetProperty("code").GetString());
+
+        var qa = JsonDocument.Parse(d.HandleLine(
+            """{"jsonrpc":"2.0","id":"31","protocol_version":"1.0","session_id":"sess-abc","document_id":"doc-1","method":"cad.inspect_qa_issues","params":{}}"""));
+        var res = qa.RootElement.GetProperty("result");
+        Assert.Equal("doc-1", res.GetProperty("document_id").GetString());
+        Assert.Equal(2, res.GetProperty("dim_override_count").GetInt32());
+        Assert.Equal("A-DIM: '3000'", res.GetProperty("dim_override_samples")[0].GetString());
+        Assert.Equal(1, res.GetProperty("non_bylayer_count").GetInt32());
+        Assert.Equal("Line@A-WALL (ACI 1)", res.GetProperty("non_bylayer_samples")[0].GetString());
+        Assert.Equal(1, res.GetProperty("duplicate_block_count").GetInt32());
+        Assert.Equal("AC_UNIT @ (100.0, 200.0) x2", res.GetProperty("duplicate_block_samples")[0].GetString());
     }
 }

@@ -14,6 +14,7 @@ public static class BridgeConstants
         "cad.list_open_documents",
         "cad.pick_point",
         "cad.pick_polyline_points",
+        "cad.inspect_qa_issues",
     };
 
     public static readonly HashSet<string> AllowedWriteMethods = new(StringComparer.Ordinal)
@@ -155,6 +156,17 @@ public sealed record PickPolylineResult(
     IReadOnlyList<double[]> Points
 );
 
+public sealed record QaIssuesResult(
+    string SessionId,
+    string DocumentId,
+    int DimOverrideCount,
+    IReadOnlyList<string> DimOverrideSamples,
+    int NonBylayerCount,
+    IReadOnlyList<string> NonBylayerSamples,
+    int DuplicateBlockCount,
+    IReadOnlyList<string> DuplicateBlockSamples
+);
+
 public sealed class CadBridgeException : Exception
 {
     public int RpcCode { get; }
@@ -190,6 +202,7 @@ public interface ICadReadProvider
     OpenDocumentsResult ListOpenDocuments();
     PickPointResult PickPoint(string expectedDocumentId, string prompt, (double X, double Y)? basePoint);
     PickPolylineResult PickPolylinePoints(string expectedDocumentId, string prompt, (double X, double Y) startPoint);
+    QaIssuesResult InspectQaIssues(string expectedDocumentId);
 }
 
 /// <summary>

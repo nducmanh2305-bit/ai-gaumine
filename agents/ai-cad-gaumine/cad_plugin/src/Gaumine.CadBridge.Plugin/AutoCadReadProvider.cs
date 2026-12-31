@@ -456,4 +456,91 @@ public sealed class AutoCadReadProvider : ICadReadProvider
                 Points: points);
         }, TimeSpan.FromSeconds(120));
     }
+
+    public QaIssuesResult InspectQaIssues(string expectedDocumentId)
+    {
+        return _uiDispatcher.Invoke(() =>
+        {
+            const int maxSamples = 10;
+            var doc = RequireActiveDocument(expectedDocumentId, out var docId);
+            var db = doc.Database;
+
+            var dimOverrideCount = 0;
+            var dimOverrideSamples = new List<string>();
+            var nonBylayerCount = 0;
+            var nonBylayerSamples = new List<string>();
+            var blockLocations = new Dictionary<(string Name, double X, double Y), int>();
+
+            using var tr = db.TransactionManager.StartTransaction();
+            var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+            var ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+
+            foreach (ObjectId id in ms)
+            {
+                if (tr.GetObject(id, OpenMode.ForRead) is not Entity ent) continue;
+
+                // 1. Dimension text overrides
+                if (ent is Dimension dim)
+                {
+                    var overrideText = dim.DimensionText?.Trim() ?? string.Empty;
+                    if (!string.IsNullOrEmpty(overrideText) && overrideText != "<>")
+                    {
+                        dimOverrideCount++;
+                        if (dimOverrideSamples.Count < maxSamples)
+                        {
+                            dimOverrideSamples.Add($"{dim.Layer}: '{overrideText}'");
+                        }
+                    }
+                }
+
+                // 2. Non-ByLayer entity color
+                if (!ent.Color.IsByLayer)
+                {
+                    nonBylayerCount++;
+                    if (nonBylayerSamples.Count < maxSamples)
+                    {
+                        nonBylayerSamples.Add($"{ent.GetType().Name}@{ent.Layer} (ACI {ent.ColorIndex})");
+                    }
+                }
+
+                // 3. Duplicate BlockReferences at identical (name, round(x,1), round(y,1))
+                if (ent is BlockReference br)
+                {
+                    var btrId = br.IsDynamicBlock ? br.DynamicBlockTableRecord : br.BlockTableRecord;
+                    var btr = (BlockTableRecord)tr.GetObject(btrId, OpenMode.ForRead);
+                    if (!btr.IsFromExternalReference && !btr.Name.StartsWith('*'))
+                    {
+                        var key = (btr.Name, Math.Round(br.Position.X, 1), Math.Round(br.Position.Y, 1));
+                        blockLocations[key] = blockLocations.TryGetValue(key, out var c) ? c + 1 : 1;
+                    }
+                }
+            }
+
+            tr.Commit();
+
+            var duplicateBlockCount = 0;
+            var duplicateBlockSamples = new List<string>();
+            foreach (var kv in blockLocations.OrderBy(k => k.Key.Name, StringComparer.Ordinal).ThenBy(k => k.Key.X).ThenBy(k => k.Key.Y))
+            {
+                if (kv.Value > 1)
+                {
+                    duplicateBlockCount += kv.Value - 1;
+                    if (duplicateBlockSamples.Count < maxSamples)
+                    {
+                        duplicateBlockSamples.Add($"{kv.Key.Name} @ ({kv.Key.X:0.0}, {kv.Key.Y:0.0}) x{kv.Value}");
+                    }
+                }
+            }
+
+            return new QaIssuesResult(
+                SessionId,
+                docId,
+                dimOverrideCount,
+                dimOverrideSamples,
+                nonBylayerCount,
+                nonBylayerSamples,
+                duplicateBlockCount,
+                duplicateBlockSamples);
+        }, QueryTimeout);
+    }
 }

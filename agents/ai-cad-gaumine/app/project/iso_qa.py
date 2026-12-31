@@ -39,7 +39,7 @@ def check_drawing_against_iso(cad: CadAdapter, iso_dir: Path) -> ActionResult:
     if not expected:
         return ActionResult(
             ok=False,
-            message="Chưa có quy chuẩn Layer ISO. Hãy vào tab '2. Concept' → 'Nạp ISO công ty' chọn file .dwg mẫu trước.",
+            message="Chưa có quy chuẩn Layer ISO. Hãy vào 'Cài đặt' → 'ISO' chọn file .dwg mẫu trước.",
         )
 
     state = cad.get_drawing_state()
@@ -60,6 +60,8 @@ def check_drawing_against_iso(cad: CadAdapter, iso_dir: Path) -> ActionResult:
             else:
                 matched += 1
 
+    qa = cad.inspect_qa_issues()
+
     lines = [
         f"KIỂM TRA ISO — {state.drawing_name}",
         f"- Đạt chuẩn: {matched}/{len(expected)} layer",
@@ -68,16 +70,43 @@ def check_drawing_against_iso(cad: CadAdapter, iso_dir: Path) -> ActionResult:
         lines.append(f"- Thiếu ({len(missing)}): " + ", ".join(missing[:12]) + (" ..." if len(missing) > 12 else ""))
     if wrong_color:
         lines.append(f"- Sai màu ({len(wrong_color)}): " + "; ".join(wrong_color[:8]) + (" ..." if len(wrong_color) > 8 else ""))
-    if not missing and not wrong_color:
-        lines.append("→ Bản vẽ khớp 100% quy chuẩn Layer & màu ISO công ty!")
+    if qa.dim_override_count > 0:
+        samples = "; ".join(qa.dim_override_samples[:5])
+        lines.append(f"- Dim sửa chữ ({qa.dim_override_count}): {samples}" + (" ..." if qa.dim_override_count > 5 else ""))
+    if qa.non_bylayer_count > 0:
+        samples = "; ".join(qa.non_bylayer_samples[:5])
+        lines.append(f"- Màu không ByLayer ({qa.non_bylayer_count}): {samples}" + (" ..." if qa.non_bylayer_count > 5 else ""))
+    if qa.duplicate_block_count > 0:
+        samples = "; ".join(qa.duplicate_block_samples[:5])
+        lines.append(f"- Block trùng tọa độ ({qa.duplicate_block_count}): {samples}" + (" ..." if qa.duplicate_block_count > 5 else ""))
+
+    has_qa_issues = (
+        qa.dim_override_count > 0
+        or qa.non_bylayer_count > 0
+        or qa.duplicate_block_count > 0
+    )
+    if not missing and not wrong_color and not has_qa_issues:
+        lines.append("→ Bản vẽ khớp 100% quy chuẩn Layer, màu ISO & không có lỗi QA!")
 
     return ActionResult(
-        ok=not missing and not wrong_color,
+        ok=not missing and not wrong_color and not has_qa_issues,
         message="\n".join(lines),
         data={
             "matched": matched,
             "total": len(expected),
             "missing": missing,
             "wrong_color": wrong_color,
+            "dim_overrides": {
+                "count": qa.dim_override_count,
+                "samples": list(qa.dim_override_samples),
+            },
+            "non_bylayer": {
+                "count": qa.non_bylayer_count,
+                "samples": list(qa.non_bylayer_samples),
+            },
+            "duplicate_blocks": {
+                "count": qa.duplicate_block_count,
+                "samples": list(qa.duplicate_block_samples),
+            },
         },
     )
