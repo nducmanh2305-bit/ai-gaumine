@@ -587,7 +587,7 @@ class DotNetIpcCadAdapter(CadAdapter):
             return DrawingState(connected=False)
         try:
             result = self._call_rpc("cad.get_drawing_state", {}, require_doc_id=True)
-            self._update_units(result)
+            meta = self._update_units(result)
             layers = [
                 LayerInfo(
                     name=str(item["name"]),
@@ -605,6 +605,7 @@ class DotNetIpcCadAdapter(CadAdapter):
                 block_names=[str(b) for b in result.get("block_names", [])],
                 modelspace_count=int(result.get("modelspace_count", 0)),
                 selection_count=int(result.get("selection_count", 0)),
+                unit_status=meta.unit_status,
             )
         except IpcBridgeError as exc:
             self._last_error = str(exc)

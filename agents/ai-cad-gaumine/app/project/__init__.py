@@ -1,5 +1,6 @@
 """Project lifecycle package for the 4-stage studio workflow."""
 
+from .boq_exporter import export_boq_xlsx
 from .iso_qa import check_drawing_against_iso, parse_iso_layers
 from .models import (
     ATTACH_DIRS,
@@ -63,6 +64,7 @@ __all__ = [
     "draw_room_schedule_table",
     "draw_survey_floorplan",
     "encode_image_file_b64",
+    "export_boq_xlsx",
     "export_survey_report",
     "import_site_photos",
     "import_site_video",

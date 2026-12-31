@@ -29,9 +29,12 @@ class _MockEntity:
 class MockCadAdapter(CadAdapter):
     """Simulates AutoCAD ModelSpace, layers, blocks, and selection in memory."""
 
-    def __init__(self, drawing_name: str = "NoiThat_CanHo_A1.dwg") -> None:
+    def __init__(
+        self, drawing_name: str = "NoiThat_CanHo_A1.dwg", unit_status: str = "KNOWN"
+    ) -> None:
         self._connected = False
         self._drawing_name = drawing_name
+        self._unit_status = unit_status
         self._active_layer = "0"
         self._layers: dict[str, LayerInfo] = {
             "0": LayerInfo(name="0", color_index=7),
@@ -100,6 +103,7 @@ class MockCadAdapter(CadAdapter):
             block_names=block_names,
             modelspace_count=len(self._entities),
             selection_count=sum(1 for e in self._entities if e.selected),
+            unit_status=self._unit_status,
         )
 
     def ensure_layer(

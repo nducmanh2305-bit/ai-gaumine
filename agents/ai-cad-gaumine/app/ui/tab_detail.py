@@ -16,7 +16,7 @@ from app.config import (
     DEFAULT_OLLAMA_MODEL,
     save_local_settings,
 )
-from app.project import check_drawing_against_iso
+from app.project import check_drawing_against_iso, export_boq_xlsx, slugify_name
 from app.screen_context import capture_primary_screen, save_capture_to_dir
 from app.screen_context.reference_store import (
     add_reference_files,
@@ -846,6 +846,27 @@ def build_detail_tab(parent: Any, ctx: UiContext) -> None:
         quick_frame,
         text="Cài đặt AI",
         command=open_ai_settings,
+        width=76,
+    ).pack(side="left", padx=2, pady=6)
+
+    def on_export_boq() -> None:
+        export_dir = ctx.config.resolve_export_dir()
+        proj_name = ctx.current_project.project_name if ctx.current_project else ""
+        rooms = ctx.current_project.rooms if ctx.current_project else []
+        slug = slugify_name(proj_name) if proj_name.strip() else "boq_report"
+        out_path = export_dir / f"{slug}_BOQ.xlsx"
+        res = export_boq_xlsx(ctx.cad, rooms, out_path, project_name=proj_name)
+        ctx.append_log(res.message)
+        if res.ok:
+            messagebox.showinfo("Xuất BOQ thành công", res.message)
+        else:
+            messagebox.showerror("Xuất BOQ thất bại", res.message)
+        refresh_state()
+
+    ctx.ctk.CTkButton(
+        quick_frame,
+        text="Xuất BOQ",
+        command=on_export_boq,
         width=76,
     ).pack(side="left", padx=2, pady=6)
 

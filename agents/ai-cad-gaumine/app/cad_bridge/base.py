@@ -27,6 +27,7 @@ class DrawingState:
     block_names: list[str] = field(default_factory=list)
     modelspace_count: int = 0
     selection_count: int = 0
+    unit_status: str = ""
 
 
 @dataclass
