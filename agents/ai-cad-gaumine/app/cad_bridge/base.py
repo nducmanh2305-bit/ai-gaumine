@@ -176,3 +176,11 @@ class CadAdapter(ABC):
     @abstractmethod
     def activate_document(self, drawing_name: str) -> ActionResult:
         """Switch AutoCAD's active tab to the specified drawing name."""
+
+    def begin_undo_group(self, label: str = "AI_GAUMINE") -> ActionResult:
+        """Start an atomic Undo group for multi-step write batches."""
+        return ActionResult(ok=True, message=f"Undo group '{label}' started.")
+
+    def end_undo_group(self) -> ActionResult:
+        """Close the active Undo group."""
+        return ActionResult(ok=True, message="Undo group ended.")

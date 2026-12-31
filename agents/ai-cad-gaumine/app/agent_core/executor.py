@@ -284,7 +284,30 @@ class AgentExecutor:
         return ActionResult(ok=False, message=f"Tool không hỗ trợ: {tool}")
 
     def execute_plan(self, actions: list[PlannedAction]) -> list[ActionResult]:
-        return [self.execute_action(a) for a in actions]
+        if not actions:
+            return []
+        read_only_tools = {
+            "count_blocks",
+            "sum_lengths_by_layer",
+            "export_takeoff_csv",
+            "get_drawing_state",
+            "list_open_documents",
+        }
+        mutating_count = sum(1 for a in actions if a.tool not in read_only_tools)
+        if mutating_count <= 1:
+            return [self.execute_action(a) for a in actions]
+
+        self._write_with_ipc_fallback(lambda a: a.begin_undo_group("AI_GAUMINE_BATCH"))
+        results: list[ActionResult] = []
+        try:
+            for action in actions:
+                results.append(self.execute_action(action))
+        finally:
+            try:
+                self._write_with_ipc_fallback(lambda a: a.end_undo_group())
+            except Exception:  # noqa: BLE001
+                pass
+        return results
 
     def _export_takeoff_csv(self, filename: str) -> ActionResult:
         if not self._cad.is_connected():

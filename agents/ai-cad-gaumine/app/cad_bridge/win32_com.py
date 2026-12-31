@@ -372,6 +372,20 @@ class Win32ComCadAdapter(CadAdapter):
         doc.SendCommand(cmd)
         return ActionResult(ok=True, message=f"Đã gửi lệnh: {command.strip()}")
 
+    def begin_undo_group(self, label: str = "AI_GAUMINE") -> ActionResult:
+        if not self.is_connected():
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        doc = self._doc()
+        self._with_com_retry(lambda: doc.StartUndoMark())
+        return ActionResult(ok=True, message=f"Đã mở Undo Group '{label}' (COM).")
+
+    def end_undo_group(self) -> ActionResult:
+        if not self.is_connected():
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        doc = self._doc()
+        self._with_com_retry(lambda: doc.EndUndoMark())
+        return ActionResult(ok=True, message="Đã đóng Undo Group (COM).")
+
     def pick_point(
         self, prompt: str, base_point: Point2D | None = None
     ) -> Point2D | None:

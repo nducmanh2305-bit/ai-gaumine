@@ -93,6 +93,40 @@ class TestDotNetIpcL1(unittest.TestCase):
             ["cad.ping", "cad.ensure_layer", "cad.add_line", "cad.add_polyline", "cad.add_text"],
         )
 
+    def test_l1_undo_group_and_executor_finally_closes_on_error(self) -> None:
+        from app.agent_core import AgentExecutor, PlannedAction
+        from app.cad_bridge import MockCadAdapter
+        from app.config import AppConfig
+
+        transport = _FakeL1Transport()
+        adapter = DotNetIpcCadAdapter(pipe_name="test", transport=transport, allow_l1_write=True)
+        self.assertTrue(adapter.connect().ok)
+        self.assertTrue(adapter.begin_undo_group("BATCH_1").ok)
+        self.assertTrue(adapter.end_undo_group().ok)
+        self.assertEqual([c["method"] for c in transport.calls[-2:]], ["cad.begin_undo_group", "cad.end_undo_group"])
+
+        cad = MockCadAdapter()
+        cad.connect()
+        exe = AgentExecutor(cad=cad, config=AppConfig())
+        actions = [
+            PlannedAction(tool="ensure_layer", args={"name": "A-TEST", "color_index": 1}),
+            PlannedAction(tool="add_line", args={"start": [0, 0], "end": [100, 0], "layer": "A-TEST"}),
+        ]
+        res = exe.execute_plan(actions)
+        self.assertEqual(len(res), 2)
+        self.assertEqual(cad.undo_groups_opened, 1)
+        self.assertEqual(cad.undo_groups_closed, 1)
+
+        # Even if a middle action raises an exception, finally must close the Undo Group
+        bad_actions = [
+            PlannedAction(tool="ensure_layer", args={"name": "A-TEST", "color_index": 1}),
+            PlannedAction(tool="add_line", args={}),  # missing 'start' -> KeyError
+        ]
+        with self.assertRaises(KeyError):
+            exe.execute_plan(bad_actions)
+        self.assertEqual(cad.undo_groups_opened, 2)
+        self.assertEqual(cad.undo_groups_closed, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

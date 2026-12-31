@@ -65,6 +65,20 @@ public sealed class BridgeDispatcherL1Tests
             LastDocId = expectedDocumentId;
             return new WriteActionResult("sess-l1", expectedDocumentId, true, "ok", "1D");
         }
+
+        public WriteActionResult BeginUndoGroup(string expectedDocumentId, string? label)
+        {
+            LastMethod = $"begin_undo_group:{label ?? "AI_GAUMINE"}";
+            LastDocId = expectedDocumentId;
+            return new WriteActionResult("sess-l1", expectedDocumentId, true, "ok", null);
+        }
+
+        public WriteActionResult EndUndoGroup(string expectedDocumentId)
+        {
+            LastMethod = "end_undo_group";
+            LastDocId = expectedDocumentId;
+            return new WriteActionResult("sess-l1", expectedDocumentId, true, "ok", null);
+        }
     }
 
     [Fact]
@@ -177,5 +191,37 @@ public sealed class BridgeDispatcherL1Tests
             @params = new { command = "ERASE ALL" },
         }));
         Assert.Contains("READ_ONLY_V0", rawCmd);
+    }
+
+    [Fact]
+    public void L1_UndoGroup_Dispatches_To_WriteProvider()
+    {
+        var write = new FakeWriteProvider();
+        var disp = new BridgeDispatcher(new FakeReadProvider(), write);
+
+        var begin = disp.HandleLine(JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0",
+            id = "u1",
+            protocol_version = "1.0",
+            session_id = "sess-l1",
+            document_id = "doc-1",
+            method = "cad.begin_undo_group",
+            @params = new { label = "HVAC_BATCH" },
+        }));
+        Assert.DoesNotContain("\"error\"", begin);
+        Assert.Equal("begin_undo_group:HVAC_BATCH", write.LastMethod);
+
+        var end = disp.HandleLine(JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0",
+            id = "u2",
+            protocol_version = "1.0",
+            session_id = "sess-l1",
+            document_id = "doc-1",
+            method = "cad.end_undo_group",
+        }));
+        Assert.DoesNotContain("\"error\"", end);
+        Assert.Equal("end_undo_group", write.LastMethod);
     }
 }

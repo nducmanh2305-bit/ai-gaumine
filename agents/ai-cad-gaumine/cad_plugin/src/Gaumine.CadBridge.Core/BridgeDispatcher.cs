@@ -138,6 +138,10 @@ public sealed class BridgeDispatcher
                     "cad.add_line" => DispatchAddLine(_writeProvider!, expectedDocId!, paramsEl, hasParams),
                     "cad.add_polyline" => DispatchAddPolyline(_writeProvider!, expectedDocId!, paramsEl, hasParams),
                     "cad.add_text" => DispatchAddText(_writeProvider!, expectedDocId!, paramsEl, hasParams),
+                    "cad.begin_undo_group" => _writeProvider!.BeginUndoGroup(
+                        expectedDocId!,
+                        GetOptionalString(paramsEl, hasParams, "label")),
+                    "cad.end_undo_group" => _writeProvider!.EndUndoGroup(expectedDocId!),
                     _ => throw new CadBridgeException(BridgeConstants.ErrReadOnlyV0, "READ_ONLY_V0", "Method denied."),
                 };
 

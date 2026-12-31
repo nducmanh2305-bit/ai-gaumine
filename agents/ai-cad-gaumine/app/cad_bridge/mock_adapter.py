@@ -62,6 +62,9 @@ class MockCadAdapter(CadAdapter):
             ),
         ]
         self.command_history: list[str] = []
+        self.undo_groups_opened: int = 0
+        self.undo_groups_closed: int = 0
+        self._undo_depth: int = 0
 
     def connect(self) -> ActionResult:
         self._connected = True
@@ -310,6 +313,21 @@ class MockCadAdapter(CadAdapter):
             return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
         self.command_history.append(command)
         return ActionResult(ok=True, message=f"Đã gửi lệnh CAD: {command.strip()}")
+
+    def begin_undo_group(self, label: str = "AI_GAUMINE") -> ActionResult:
+        if not self._connected:
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        self._undo_depth += 1
+        self.undo_groups_opened += 1
+        return ActionResult(ok=True, message=f"Đã mở Undo Group '{label}' (Mock).")
+
+    def end_undo_group(self) -> ActionResult:
+        if not self._connected:
+            return ActionResult(ok=False, message="Chưa kết nối AutoCAD.")
+        if self._undo_depth > 0:
+            self._undo_depth -= 1
+        self.undo_groups_closed += 1
+        return ActionResult(ok=True, message="Đã đóng Undo Group (Mock).")
 
     def pick_point(
         self, prompt: str, base_point: Point2D | None = None

@@ -179,6 +179,45 @@ public sealed class AutoCadWriteProvider : ICadWriteProvider
         }, WriteTimeout);
     }
 
+    public WriteActionResult BeginUndoGroup(string expectedDocumentId, string? label)
+    {
+        return _uiDispatcher.Invoke(() =>
+        {
+            var doc = _readProvider.RequireActiveDocument(expectedDocumentId, out var actualDocId);
+            using (doc.LockDocument())
+            {
+                dynamic acadDoc = doc.GetAcadDocument();
+                acadDoc.StartUndoMark();
+            }
+            var tag = string.IsNullOrWhiteSpace(label) ? "AI_GAUMINE" : label.Trim();
+            return new WriteActionResult(
+                _readProvider.SessionId,
+                actualDocId,
+                true,
+                $"Đã mở Undo Group '{tag}' (IPC L1).",
+                null);
+        }, WriteTimeout);
+    }
+
+    public WriteActionResult EndUndoGroup(string expectedDocumentId)
+    {
+        return _uiDispatcher.Invoke(() =>
+        {
+            var doc = _readProvider.RequireActiveDocument(expectedDocumentId, out var actualDocId);
+            using (doc.LockDocument())
+            {
+                dynamic acadDoc = doc.GetAcadDocument();
+                acadDoc.EndUndoMark();
+            }
+            return new WriteActionResult(
+                _readProvider.SessionId,
+                actualDocId,
+                true,
+                "Đã đóng Undo Group (IPC L1).",
+                null);
+        }, WriteTimeout);
+    }
+
     private static BlockTableRecord OpenModelSpaceForWrite(Database db, Transaction tr)
     {
         var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);

@@ -22,6 +22,8 @@ public static class BridgeConstants
         "cad.add_line",
         "cad.add_polyline",
         "cad.add_text",
+        "cad.begin_undo_group",
+        "cad.end_undo_group",
     };
 
     // JSON-RPC error codes
@@ -212,4 +214,6 @@ public interface ICadWriteProvider
         double height,
         string? layer,
         double rotationDeg);
+    WriteActionResult BeginUndoGroup(string expectedDocumentId, string? label);
+    WriteActionResult EndUndoGroup(string expectedDocumentId);
 }

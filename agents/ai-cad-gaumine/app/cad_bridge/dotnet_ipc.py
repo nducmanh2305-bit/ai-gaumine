@@ -51,6 +51,8 @@ ALLOWED_L1_WRITE_METHODS: frozenset[str] = frozenset(
         "cad.add_line",
         "cad.add_polyline",
         "cad.add_text",
+        "cad.begin_undo_group",
+        "cad.end_undo_group",
     }
 )
 
@@ -761,6 +763,20 @@ class DotNetIpcCadAdapter(CadAdapter):
         layer: str | None = None,
     ) -> ActionResult:
         return self._reject("READ_ONLY_V0", "add_dim_aligned", "IPC V0 chỉ cho phép đọc L0.")
+
+    def begin_undo_group(self, label: str = "AI_GAUMINE") -> ActionResult:
+        return self._call_l1_write(
+            "cad.begin_undo_group",
+            {"label": label},
+            "begin_undo_group",
+        )
+
+    def end_undo_group(self) -> ActionResult:
+        return self._call_l1_write(
+            "cad.end_undo_group",
+            {},
+            "end_undo_group",
+        )
 
     def send_command(self, command: str) -> ActionResult:
         return self._reject(
