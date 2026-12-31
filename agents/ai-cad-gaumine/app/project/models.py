@@ -285,11 +285,21 @@ def build_concept_handoff_summary(project: ProjectData) -> str:
             else:
                 line += f" | Max QCVN: {p.max_build_m2:.1f} m² ({p.max_coverage_pct:.0f}%)"
             lines.append(line)
+            if p.front_setback_mm > 0 or p.rear_setback_mm > 0:
+                lines.append(
+                    f"Mặt tiền: {p.frontage_edge} | Lùi trước: {p.front_setback_mm / 1000.0:g}m • Lùi sau: {p.rear_setback_mm / 1000.0:g}m"
+                )
             if p.floors > 1:
                 san = f" | Tổng sàn ≈ {p.total_floor_m2:.1f} m²" if p.total_floor_m2 > 0 else ""
                 lines.append(f"Quy mô: {p.floors} tầng{san}")
             if p.note:
                 lines.append(f"Ghi chú đất: {p.note}")
+        if project.rooms:
+            total = round(sum(r.area_m2 for r in project.rooms), 2)
+            lines.append(f"MB gợi ý ({len(project.rooms)} phòng, tổng {total:.1f} m²):")
+            for r in project.rooms[:8]:
+                extra = f" — {r.note}" if r.note else ""
+                lines.append(f"- {r.name}: {r.length_mm / 1000.0:.2f}×{r.width_mm / 1000.0:.2f}m ({r.area_m2:.1f} m²){extra}")
     else:
         total = round(sum(r.area_m2 for r in project.rooms), 2)
         lines.append(f"Hạng mục: Cải tạo ({len(project.rooms)} phòng, tổng {total:.1f} m²)")

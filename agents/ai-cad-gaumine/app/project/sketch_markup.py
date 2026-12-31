@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .models import PlotInfo, ProjectData, RoomMeasurement
 from .storage import project_dir, save_project
-from .survey_drawer import compute_room_positions
+from .survey_drawer import compute_buildable_rect, compute_room_positions
 
 
 @dataclass
@@ -67,8 +67,12 @@ def compute_floorplan_transform(
         min_rx, max_rx = min(xs), max(xs)
         min_ry, max_ry = min(ys), max(ys)
         if has_plot and plot is not None:
-            ox = min_rx - float(plot.front_setback_mm)
-            oy = min_ry - float(plot.rear_setback_mm)
+            has_explicit_coords = any(r.x_mm is not None and r.y_mm is not None for r in valid_rooms)
+            if has_explicit_coords:
+                ox, oy = 0.0, 0.0
+            else:
+                ox = min_rx - float(plot.front_setback_mm)
+                oy = min_ry - float(plot.rear_setback_mm)
             xs.extend([ox, ox + float(plot.length_mm)])
             ys.extend([oy, oy + float(plot.width_mm)])
     elif has_plot and plot is not None:
@@ -132,9 +136,10 @@ def render_markup_png(
     tf = compute_floorplan_transform(valid_rooms, plot if has_plot else None, w_px, h_px, pad=pad)
     placed = compute_room_positions(valid_rooms, origin=(0.0, 0.0)) if valid_rooms else []
 
-    # Plot boundary
+    # Plot boundary & setback zone
     if has_plot and plot is not None:
-        if placed:
+        has_explicit_coords = any(r.x_mm is not None and r.y_mm is not None for r in valid_rooms)
+        if placed and not has_explicit_coords:
             min_rx = min(px - max(50.0, float(r.wall_mm)) for r, px, _ in placed)
             min_ry = min(py - max(50.0, float(r.wall_mm)) for r, _, py in placed)
             ox = min_rx - float(plot.front_setback_mm)
@@ -144,12 +149,27 @@ def render_markup_png(
         p0 = _to_px(ox, oy + float(plot.width_mm), tf, pad=pad)
         p1 = _to_px(ox + float(plot.length_mm), oy, tf, pad=pad)
         draw.rectangle([p0, p1], outline="#ef4444", width=2)
+        edge = (plot.frontage_edge or "BOTTOM").strip().upper()
+        edge_vi = {"BOTTOM": "DUOI", "TOP": "TREN", "LEFT": "TRAI", "RIGHT": "PHAI"}.get(edge, "DUOI")
         draw.text(
             (p0[0] + 6, max(38, p0[1] - 20)),
-            f"DAT {plot.length_mm / 1000.0:.2f}x{plot.width_mm / 1000.0:.2f}m = {plot.area_m2:.1f} m2",
+            f"DAT {plot.length_mm / 1000.0:.2f}x{plot.width_mm / 1000.0:.2f}m = {plot.area_m2:.1f} m2 | MT: {edge_vi}",
             fill="#fca5a5",
             font=font_small,
         )
+        if plot.front_setback_mm > 0 or plot.rear_setback_mm > 0:
+            inner = compute_buildable_rect(plot, origin=(ox, oy))
+            if inner is not None:
+                bx1, by1, bx2, by2 = inner
+                s0 = _to_px(bx1, by2, tf, pad=pad)
+                s1 = _to_px(bx2, by1, tf, pad=pad)
+                draw.rectangle([s0, s1], outline="#f59e0b", width=1)
+                draw.text(
+                    (s0[0] + 4, s0[1] + 4),
+                    f"CHI GIOI LUI (T:{plot.front_setback_mm / 1000.0:g}m / S:{plot.rear_setback_mm / 1000.0:g}m)",
+                    fill="#fcd34d",
+                    font=font_small,
+                )
 
     # Rooms
     for room, rx, ry in placed:

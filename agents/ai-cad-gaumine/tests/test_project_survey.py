@@ -670,6 +670,66 @@ class TestProjectSurvey(unittest.TestCase):
         self.assertTrue(any("SO BAN VE: CT-01" in t for t in texts))
         self.assertTrue(any(t.startswith("GHI CHU:") for t in texts))
 
+    def test_qa_audit_setback_alignment_export_and_handoff(self) -> None:
+        from app.project import (
+            PlotInfo,
+            build_concept_handoff_summary,
+            compute_buildable_rect,
+            detect_out_of_bounds_rooms,
+            export_survey_report,
+        )
+
+        plot = PlotInfo(
+            length_mm=20000.0,
+            width_mm=5000.0,
+            target_build_m2=60.0,
+            floors=2,
+            front_setback_mm=3000.0,
+            rear_setback_mm=2000.0,
+            frontage_edge="LEFT",
+        )
+        self.assertEqual(compute_buildable_rect(plot), (3000.0, 0.0, 18000.0, 5000.0))
+
+        # Room inside plot (x=500) but violates front_setback_mm=3000
+        violating = RoomMeasurement("Phòng khách", 4500.0, 4500.0, x_mm=500.0, y_mm=250.0)
+        ok_room = RoomMeasurement("Bếp", 3500.0, 4500.0, x_mm=3200.0, y_mm=250.0)
+        self.assertEqual(detect_out_of_bounds_rooms([violating, ok_room], plot), ["Phòng khách"])
+        self.assertEqual(detect_out_of_bounds_rooms([violating, ok_room], plot, respect_setbacks=False), [])
+
+        # Explicit room coords must keep plot origin at (0, 0) (no double-shift)
+        cad = MockCadAdapter()
+        cad.connect()
+        res = draw_survey_floorplan(cad, [ok_room], origin=(0.0, 0.0), project_name="QA Plot", plot=plot)
+        self.assertTrue(res.ok)
+        self.assertTrue(res.data["plot_drawn"])
+        plot_polys = [e for e in cad._entities if e.layer == "KT-HT-RANHDAT" and e.kind == "Polyline"]
+        outer_pts = plot_polys[0].payload.get("points", [])
+        self.assertEqual(outer_pts[0], (0.0, 0.0))
+
+        # Xây mới export includes frontage, setbacks, and suggested rooms
+        proj = ProjectData(
+            project_name="QA Build",
+            client_name="Gau",
+            project_mode="NEW",
+            plot=plot,
+            rooms=[ok_room],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            md_p, csv_p = export_survey_report(proj, Path(tmp))
+            md_txt = md_p.read_text(encoding="utf-8")
+            csv_txt = csv_p.read_text(encoding="utf-8-sig")
+            self.assertIn("Mặt tiền", md_txt)
+            self.assertIn("Lùi trước 3m", md_txt)
+            self.assertIn("Bếp", md_txt)
+            self.assertIn("Bếp", csv_txt)
+            self.assertIn("Mat tien / Lui", csv_txt)
+
+        # Concept handoff summary for Xây mới includes frontage, setbacks, and suggested rooms
+        summary = build_concept_handoff_summary(proj)
+        self.assertIn("Mặt tiền: LEFT", summary)
+        self.assertIn("Lùi trước: 3m", summary)
+        self.assertIn("Bếp", summary)
+
 
 if __name__ == "__main__":
     unittest.main()

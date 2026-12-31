@@ -492,7 +492,8 @@ def build_survey_tab(parent: Any, ctx: UiContext) -> None:
                     rooms_box.insert("end", f"⚠ Chồng lấn phòng: {pair_txt}\n")
                 out_rooms = detect_out_of_bounds_rooms(ctx.current_project.rooms, p)
                 if out_rooms:
-                    rooms_box.insert("end", f"⚠ Vượt ranh đất: {', '.join(out_rooms[:4])}\n")
+                    sb_label = "Vượt ranh đất / chỉ giới lùi" if (p.front_setback_mm > 0 or p.rear_setback_mm > 0) else "Vượt ranh đất"
+                    rooms_box.insert("end", f"⚠ {sb_label}: {', '.join(out_rooms[:4])}\n")
                 if p.is_set and p.max_build_m2 > 0 and total > p.max_build_m2 + 0.05:
                     rooms_box.insert(
                         "end",

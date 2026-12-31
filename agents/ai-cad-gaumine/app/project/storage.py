@@ -89,8 +89,7 @@ def export_survey_report(project: ProjectData, projects_dir: Path) -> tuple[Path
     md_path = target_dir / "survey_report.md"
     csv_path = target_dir / "survey_report.csv"
 
-    is_new_plot_only = project.project_mode == "NEW" or (not project.rooms and project.plot.is_set)
-    if is_new_plot_only and not project.rooms:
+    if project.plot.is_set or (project.project_mode == "NEW" and not project.rooms):
         p = project.plot
         qcvn_txt = (
             "Dat" if p.is_coverage_valid else f"VUOT QCVN {p.max_coverage_pct:.0f}%"
@@ -111,10 +110,28 @@ def export_survey_report(project: ProjectData, projects_dir: Path) -> tuple[Path
             f"| Tối đa theo QCVN 01:2021 | {p.max_build_m2:.2f} m² | {p.max_coverage_pct:.1f}% |",
             f"| Diện tích sân / còn lại | {p.yard_m2:.2f} m² | — |",
             f"| Số tầng | {p.floors} | Tổng sàn ≈ {p.total_floor_m2:.2f} m² |",
+            f"| Mặt tiền | {p.frontage_edge} | Lùi trước {p.front_setback_mm / 1000.0:g}m • Lùi sau {p.rear_setback_mm / 1000.0:g}m |",
         ]
         if p.note:
             lines.append("")
             lines.append(f"**Ghi chú đất:** {p.note}")
+        if project.rooms:
+            total_rooms = round(sum(r.area_m2 for r in project.rooms), 2)
+            lines.extend([
+                "",
+                f"## Mặt bằng gợi ý ({len(project.rooms)} phòng, tổng {total_rooms:.2f} m²)",
+                "",
+                "| STT | Tên phòng | Dài (mm) | Rộng (mm) | Cao (mm) | DT (m²) | X (mm) | Y (mm) | Ghi chú |",
+                "|---:|---|---:|---:|---:|---:|---:|---:|---|",
+            ])
+            for idx, r in enumerate(project.rooms, start=1):
+                note_cell = r.note.replace("|", "/") if r.note else ""
+                x_cell = f"{r.x_mm:.0f}" if r.x_mm is not None else ""
+                y_cell = f"{r.y_mm:.0f}" if r.y_mm is not None else ""
+                lines.append(
+                    f"| {idx} | {r.name} | {r.length_mm:.0f} | {r.width_mm:.0f} | {r.height_mm:.0f} "
+                    f"| {r.area_m2:.2f} | {x_cell} | {y_cell} | {note_cell} |"
+                )
         if project.site_photos:
             lines.append("")
             lines.append("## Danh sách file hiện trạng (`site_photos/`)")
@@ -134,9 +151,25 @@ def export_survey_report(project: ProjectData, projects_dir: Path) -> tuple[Path
             writer.writerow(["Toi da QCVN 01:2021 (m2)", p.max_build_m2, f"{p.max_coverage_pct:.1f}%"])
             writer.writerow(["Dien tich san (m2)", p.yard_m2, ""])
             writer.writerow(["So tang", p.floors, f"Tong san ~ {p.total_floor_m2:.2f} m2"])
+            writer.writerow(["Mat tien / Lui", p.frontage_edge, f"Truoc {p.front_setback_mm:.0f} mm | Sau {p.rear_setback_mm:.0f} mm"])
             if p.note:
                 writer.writerow(["Ghi chu dat", p.note, ""])
             writer.writerow(["File dinh kem", len(project.site_photos), "; ".join(project.site_photos)])
+            if project.rooms:
+                writer.writerow([])
+                writer.writerow(["STT", "Ten phong", "Dai (mm)", "Rong (mm)", "Cao (mm)", "Dien tich (m2)", "X (mm)", "Y (mm)", "Ghi chu"])
+                for idx, r in enumerate(project.rooms, start=1):
+                    writer.writerow([
+                        idx,
+                        r.name,
+                        round(r.length_mm),
+                        round(r.width_mm),
+                        round(r.height_mm),
+                        r.area_m2,
+                        "" if r.x_mm is None else round(r.x_mm),
+                        "" if r.y_mm is None else round(r.y_mm),
+                        r.note,
+                    ])
         return md_path, csv_path
 
     total_area = round(sum(r.area_m2 for r in project.rooms), 2)

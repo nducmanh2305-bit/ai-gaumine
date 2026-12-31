@@ -30,6 +30,7 @@ from .storage import (
     save_project,
 )
 from .survey_drawer import (
+    compute_buildable_rect,
     compute_room_positions,
     detect_openings,
     detect_out_of_bounds_rooms,
@@ -53,6 +54,7 @@ __all__ = [
     "build_program_layout_prompt",
     "build_sketch_prompt",
     "check_drawing_against_iso",
+    "compute_buildable_rect",
     "compute_room_positions",
     "detect_openings",
     "detect_out_of_bounds_rooms",

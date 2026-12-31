@@ -87,25 +87,62 @@ def detect_room_overlaps(
     return overlaps
 
 
+def compute_buildable_rect(
+    plot: PlotInfo,
+    origin: Point2D = (0.0, 0.0),
+) -> tuple[float, float, float, float] | None:
+    """Return (x1, y1, x2, y2) inside plot front/rear setbacks, or None if invalid/collapsed."""
+    if not plot.is_set:
+        return None
+    ox, oy = float(origin[0]), float(origin[1])
+    length = float(plot.length_mm)
+    width = float(plot.width_mm)
+    front_sb = max(0.0, float(plot.front_setback_mm or 0.0))
+    rear_sb = max(0.0, float(plot.rear_setback_mm or 0.0))
+    edge = (plot.frontage_edge or "BOTTOM").strip().upper()
+    if edge not in {"BOTTOM", "TOP", "LEFT", "RIGHT"}:
+        edge = "BOTTOM"
+    bx1, by1, bx2, by2 = ox, oy, ox + length, oy + width
+    if edge == "BOTTOM":
+        by1 += front_sb
+        by2 -= rear_sb
+    elif edge == "TOP":
+        by2 -= front_sb
+        by1 += rear_sb
+    elif edge == "LEFT":
+        bx1 += front_sb
+        bx2 -= rear_sb
+    else:
+        bx2 -= front_sb
+        bx1 += rear_sb
+    if bx2 <= bx1 or by2 <= by1:
+        return None
+    return (bx1, by1, bx2, by2)
+
+
 def detect_out_of_bounds_rooms(
     rooms: list[RoomMeasurement],
     plot: PlotInfo | None,
     origin: Point2D = (0.0, 0.0),
     tol_mm: float = 1.0,
+    respect_setbacks: bool = True,
 ) -> list[str]:
-    """Return room names whose footprint extends outside the rectangular land plot."""
+    """Return room names whose footprint extends outside the plot (or setback zone when set)."""
     if plot is None or not plot.is_set:
         return []
     valid = [r for r in rooms if r.length_mm > 0 and r.width_mm > 0]
     placed = compute_room_positions(valid, origin=origin)
     ox, oy = origin
-    max_x = ox + float(plot.length_mm)
-    max_y = oy + float(plot.width_mm)
+    bx1, by1, bx2, by2 = ox, oy, ox + float(plot.length_mm), oy + float(plot.width_mm)
+    if respect_setbacks and (plot.front_setback_mm > 0 or plot.rear_setback_mm > 0):
+        inner = compute_buildable_rect(plot, origin=origin)
+        if inner is not None:
+            bx1, by1, bx2, by2 = inner
     out: list[str] = []
     for r, x, y in placed:
         x2 = x + float(r.length_mm)
         y2 = y + float(r.width_mm)
-        if x < ox - tol_mm or y < oy - tol_mm or x2 > max_x + tol_mm or y2 > max_y + tol_mm:
+        if x < bx1 - tol_mm or y < by1 - tol_mm or x2 > bx2 + tol_mm or y2 > by2 + tol_mm:
             out.append(r.name)
     return out
 
@@ -378,20 +415,9 @@ def draw_plot_boundary(
 
     # Setback (chỉ giới lùi xây dựng) rectangle when front/rear setback > 0
     if front_sb > 0 or rear_sb > 0:
-        bx1, by1, bx2, by2 = ox, oy, ox + length, oy + width
-        if edge == "BOTTOM":
-            by1 += front_sb
-            by2 -= rear_sb
-        elif edge == "TOP":
-            by2 -= front_sb
-            by1 += rear_sb
-        elif edge == "LEFT":
-            bx1 += front_sb
-            bx2 -= rear_sb
-        else:
-            bx2 -= front_sb
-            bx1 += rear_sb
-        if bx2 > bx1 and by2 > by1:
+        inner = compute_buildable_rect(plot, origin=(ox, oy))
+        if inner is not None:
+            bx1, by1, bx2, by2 = inner
             cad.add_rectangle((bx1, by1), bx2 - bx1, by2 - by1, layer="KT-HT-RANHDAT")
             sb_parts: list[str] = []
             if front_sb > 0:
@@ -711,8 +737,12 @@ def draw_survey_floorplan(
     table_y = max_y
 
     if has_plot and plot is not None:
-        plot_ox = min_x - float(plot.front_setback_mm)
-        plot_oy = min_y - float(plot.rear_setback_mm)
+        has_explicit_coords = any(r.x_mm is not None and r.y_mm is not None for r in valid_rooms)
+        if has_explicit_coords:
+            plot_ox, plot_oy = float(origin[0]), float(origin[1])
+        else:
+            plot_ox = min_x - float(plot.front_setback_mm)
+            plot_oy = min_y - float(plot.rear_setback_mm)
         _, _, px1, py1 = draw_plot_boundary(cad, plot, origin=(plot_ox, plot_oy))
         plot_drawn = True
         plot_area_m2 = plot.area_m2
