@@ -1,7 +1,8 @@
 # Bảng bàn giao & trạng thái (`develop`)
 
-> **Cập nhật lần cuối:** 2026-12-30  
-> **Commit nền:** `5c5d710` (tách từ `agent/ai-cad-gaumine`, đã gồm toàn bộ `feat/hybrid-ipc-v0-ro @ 70d0198`)
+> **Cập nhật lần cuối:** 2027-01-01  
+> **Commit nền:** `bd57c89` (tách từ `agent/ai-cad-gaumine`, đã gồm toàn bộ `feat/hybrid-ipc-v0-ro @ 70d0198`)  
+> **Mô hình vận hành:** Phương án C — **GitHub Issues / PR vào `develop` + CI (`python-tests.yml`)**
 
 ## 1. Trạng thái tổng quan
 
@@ -11,38 +12,44 @@
 1. Hiện trạng  →  2. Concept  →  3. 3DNT  →  4. Hồ sơ CAD (HVAC / QA ISO)
 ```
 
-### Đã hoàn thành sau báo cáo `a6a45d3` (tới `5c5d710`)
-- `e2fa32f`: Cảnh báo chồng lấn phòng + tự động tóm tắt liên thông Tab 1 → Tab 2 Concept.
-- `3a40617` – `52f692d`: AI gợi ý MB cho chế độ **Xây mới**, cảnh báo phòng vượt ranh/vượt QCVN, cho phép sửa/xóa phòng gợi ý.
-- `ea7892c`: Khoảng lùi trước/sau và cạnh mặt tiền trong UI, prompt và CAD.
-- `c61d680` – `5c5d710`: Cos cao độ `cos.t`/`cos.d`, ký hiệu thoát nước MEP (`KT-HT-MEP`), ký hiệu cửa `D1`/`S1`/`VK01` kèm kích thước, khung tên A3 và `GHI CHU`.
+### Đã hoàn thành tới `bd57c89`
+- **Tab 1 (`survey`)**: Chế độ Xây mới & Cải tạo, AI gợi ý MB, cảnh báo QCVN/chồng lấn, khoảng lùi trước/sau, `cos.t`/`cos.d`, ký hiệu thoát nước `KT-HT-MEP`, tag cửa `D1`/`S1`/`VK01`, khung tên A3 + `GHI CHU`, QA audit fixes (`27be46a`).
+- **Đợt `P0` đã hoàn thành trên `agent/ai-cad-gaumine`:**
+  - `6758cf9`: **#13** Safe Undo Group xuyên suốt C# IPC L1, COM, Mock và `finally`-guarded `execute_plan`.
+  - `0901a2a`: **#7 (bước 1)** Read-only QA/QC v1 (Dim override, sai `ByLayer`, Block trùng tọa độ) + cập nhật gợi ý `'ISO'` trong `Cài đặt`.
+  - `bd57c89`: **#12** Xuất BOQ Excel `.xlsx` đa sheet kèm `INSUNITS` unitless guard (`openpyxl`).
+- **Thẩm định ý tưởng (`agent/ideal @ 370c441`):** 9 duyệt (`P0`: #13, #7, #12; `P1`: #3, #4, #5, #9; `P2`: #11, #14), 4 trì hoãn (#1, #6, #8, #10), 1 loại bỏ (#2).
 
-## 2. Việc tồn đọng & ưu tiên gợi ý
+## 2. Việc tồn đọng & Đợt `P1` (theo dõi bằng GitHub Issues)
 
 | Ưu tiên | Hạng mục | Vai trò phụ trách | Trạng thái |
 |---|---|---|---|
-| Cao | Xác nhận đọc PDF (`Thua_dat_100m2.pdf`) trên máy Windows (đã có tự cài `pymupdf`/`pypdf` và chẩn đoán `sys.executable`) | QA / Tab 1 | Chờ test trên Windows |
-| Cao | Build lại `.bundle` trên Windows (`Cài Plugin`) để AutoCAD nạp 3 hàm IPC mới (`list_open_documents`, `pick_point`, `pick_polyline_points`) | Plugin .NET | Chờ chạy trên Windows |
-| Trung bình | Xuất **BOQ sơ bộ HVAC** (ống đồng, nước ngưng, số dàn lạnh/nóng) ra `.csv`/`.xlsx` | Tab 4 — HVAC | Mở |
-| Trung bình | Gợi ý công suất lạnh **BTU/HP tự động** theo diện tích phòng từ Tab 1 | Tab 4 — HVAC | Mở |
-| Trung bình | Bổ sung IPC L1 cho `add_circle`, `add_dim_aligned`, `insert_hvac_block` (hiện đang fallback COM) | Plugin .NET | Mở |
-| Trung bình | Test đọc PDF/ảnh **Cải tạo** thực tế để tinh chỉnh prompt tọa độ `(x, y)` và đục lỗ cửa trên vách chung | Tab 1 — Survey | Mở |
+| Cao (Windows) | Xác nhận đọc PDF (`Thua_dat_100m2.pdf`) & bản vẽ Cải tạo trên máy Windows | QA / Tab 1 | Chờ test trên Windows |
+| Cao (Windows) | Build lại `.bundle` trên Windows (`Cài Plugin`) để AutoCAD nạp các hàm IPC mới (kể cả Undo Group `#13` và QA read `#7`) | Plugin .NET | Chờ chạy trên Windows |
+| **P1** | **#3** — Sinh Checklist hồ sơ chi tiết tự động từ 3DNT (Tab 3 → Tab 4) | Tab 2 & 3 | GitHub Issue mở |
+| **P1** | **#4** — SketchUp Export Cleaner v1 (1 nút, bọc Undo Group) | Tab 4 & Plugin .NET | GitHub Issue mở |
+| **P1** | **#5** — Auto-Dim dây chuyền 3 lớp (bổ sung `add_dim_aligned` vào `AutoCadWriteProvider.cs`) | Tab 4 & Plugin .NET | GitHub Issue mở |
+| **P1** | **#9** — Kiểm tra QCVN mở rộng cho chế độ Xây mới | Tab 1 — Survey | GitHub Issue mở |
 
 ## 3. Nhật ký bàn giao (mới nhất ở trên)
 
-### 2026-12-30 — Khởi tạo nhánh `develop` & Agent Hub
-- **Người thực hiện:** Điều phối viên
-- **Nội dung:** Tạo nhánh `develop` từ `agent/ai-cad-gaumine @ 5c5d710` (chứa đủ lịch sử `feat/hybrid-ipc-v0-ro`), thêm bộ tài liệu phối hợp tại `docs/agent-hub/` (`README.md`, `ROLES.md`, `HANDOFF.md`).
-- **Thay đổi code:** Không (chỉ thêm tài liệu phối hợp).
-- **Việc kế tiếp:** Mở từng chat theo vai trò trong `ROLES.md`, mỗi chat tạo nhánh ngắn từ `develop`, làm xong mở PR vào `develop` và cập nhật bảng này.
+### 2027-01-01 — Triển khai Phương án C (Project + `develop` + CI + P1 Issues)
+- **Người thực hiện:** Đầu não (`gaumine-project-manager`)
+- **Nội dung:**
+  - Gắn repo `nducmanh2305-bit/ai-gaumine` vào Project `AI CAD Gaumine`.
+  - Rebase `develop` lên `origin/agent/ai-cad-gaumine @ bd57c89` (cập nhật đủ đợt `P0`: `#13`, `#7 v1`, `#12`).
+  - Thêm `.github/workflows/python-tests.yml` tự chạy `compileall` + `unittest` trên PR/push.
+  - Tạo 4 GitHub Issues cho đợt `P1` (`#3`, `#4`, `#5`, `#9`).
+- **Kiểm thử local:** `test_boq_exporter.py` cần `openpyxl` (đã có trong `requirements.txt`); 80/81 test không phụ thuộc `openpyxl` chạy sạch. CI cài đầy đủ `requirements.txt`.
+- **Việc kế tiếp:** Các agent nhận Issue đợt `P1`, tạo nhánh riêng từ `develop`, mở PR vào `develop` để CI kiểm tra và đầu não tổng hợp báo cáo phê duyệt.
 
 ---
 
 ### Mẫu ghi bàn giao mới
 ```markdown
-### YYYY-MM-DD — [Tên vai trò / Chat] — [Tên việc ngắn]
-- **Nhánh / PR:** `feat/...`
+### YYYY-MM-DD — [Tên vai trò / Chat] — [Issue # / Tên việc ngắn]
+- **Nhánh / PR:** `feat/...` (Closes #...)
 - **Đã làm:** ...
-- **Kiểm thử:** `...` (PASS/FAIL)
+- **Kiểm thử:** CI / local `...` (PASS/FAIL)
 - **Còn vướng / Lưu ý cho agent khác:** ...
 ```
