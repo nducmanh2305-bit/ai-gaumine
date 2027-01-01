@@ -23,7 +23,7 @@ from app.concept import (
     render_concept_board,
     save_concept_package,
 )
-from app.project import project_dir, save_project
+from app.project import project_dir, save_project, slugify_name
 from app.screen_context.reference_store import (
     add_reference_files,
     build_reference_context,
@@ -36,7 +36,6 @@ from .context import UiContext
 
 def build_concept_tab(parent: Any, ctx: UiContext) -> None:
     # ---- TAB 2: TRIỂN KHAI CONCEPT (PA1 CHÍNH / PA2 PHỤ + ISO + MOODBOARD) ----
-    company_iso_dir = Path(__file__).resolve().parent.parent.parent / "data" / "company_iso"
 
     c_top = ctx.ctk.CTkFrame(parent, fg_color="transparent")
     c_top.pack(fill="x", padx=6, pady=(4, 2))
@@ -121,9 +120,10 @@ def build_concept_tab(parent: Any, ctx: UiContext) -> None:
         ctx.latest_concept_pkg["pkg"] = pkg
         base_var.set(pkg.selected_base)
         concepts_dir = ctx.config.resolve_export_dir() / "CONCEPTS"
-        sw = [Path(x) for x in pkg.swatch_files if Path(x).is_file()] or concept_swatches or None
-        json_p, _ = save_concept_package(pkg, concepts_dir)
-        png_p = concepts_dir / f"{json_p.stem}.png"
+        concepts_dir.mkdir(parents=True, exist_ok=True)
+        sw = [Path(x) for x in pkg.swatch_files if Path(x).is_file()] or None
+        stem = f"{slugify_name(pkg.project_name)}_concept_{pkg.version.lower()}"
+        png_p = concepts_dir / f"{stem}.png"
         render_concept_board(pkg, png_p, swatch_paths=sw)
         show_concept_board_popup(pkg, png_p)
 
@@ -164,9 +164,10 @@ def build_concept_tab(parent: Any, ctx: UiContext) -> None:
             messagebox.showinfo("Chưa có Concept", "Hãy tạo hoặc chọn 1 phiên bản Concept trước khi xuất PDF.")
             return
         concepts_dir = ctx.config.resolve_export_dir() / "CONCEPTS"
-        sw = [Path(x) for x in pkg.swatch_files if Path(x).is_file()] or concept_swatches or None
-        json_p, _ = save_concept_package(pkg, concepts_dir)
-        pdf_p = concepts_dir / f"{json_p.stem}.pdf"
+        concepts_dir.mkdir(parents=True, exist_ok=True)
+        sw = [Path(x) for x in pkg.swatch_files if Path(x).is_file()] or None
+        stem = f"{slugify_name(pkg.project_name)}_concept_{pkg.version.lower()}"
+        pdf_p = concepts_dir / f"{stem}.pdf"
         export_concept_pdf(pkg, pdf_p, swatch_paths=sw)
         ctx.append_log(f"Đã xuất PDF Concept trình khách hàng:\n- {pdf_p}")
         messagebox.showinfo("Đã xuất PDF Concept", f"Đã xuất file PDF:\n{pdf_p}")
@@ -217,7 +218,10 @@ def build_concept_tab(parent: Any, ctx: UiContext) -> None:
     def on_ai_generate_2_options() -> None:
         ctx.sync_project_fields()
         concepts_dir = ctx.config.resolve_export_dir() / "CONCEPTS"
-        existing = [p.version for p in list_concept_packages(concepts_dir) if p.project_name == ctx.current_project.project_name]
+        existing = [
+            p.version for p in list_concept_packages(concepts_dir)
+            if p.project_name.strip().lower() == ctx.current_project.project_name.strip().lower()
+        ]
         version = next_version_label(existing)
         rooms_sum = "\n".join(
             f"- {r.name}: {r.length_mm:.0f}x{r.width_mm:.0f}x{r.height_mm:.0f}mm ({r.area_m2:.1f}m2) {r.note}"
@@ -253,7 +257,15 @@ def build_concept_tab(parent: Any, ctx: UiContext) -> None:
                     iso_note=f"{len(list_references(ctx.company_iso_dir))} file ISO" if iso_ctx else "",
                     client_feedback=fb_txt,
                 )
-                pkg.swatch_files = copy_concept_swatches(concept_swatches, concepts_dir) if concept_swatches else []
+                pkg.swatch_files = (
+                    copy_concept_swatches(
+                        concept_swatches,
+                        concepts_dir,
+                        project_name=ctx.current_project.project_name,
+                    )
+                    if concept_swatches
+                    else []
+                )
                 ctx.latest_concept_pkg["pkg"] = pkg
                 base_var.set(pkg.selected_base)
                 json_p, md_p = save_concept_package(pkg, concepts_dir)
@@ -272,22 +284,36 @@ def build_concept_tab(parent: Any, ctx: UiContext) -> None:
 
     def on_approve_base_to_3dnt() -> None:
         pkg = ctx.history_map.get(ctx.history_var.get()) or ctx.latest_concept_pkg.get("pkg")
-        if pkg is not None:
-            pkg.selected_base = base_var.get()
-            pkg.status = "APPROVED"
-            concepts_dir = ctx.config.resolve_export_dir() / "CONCEPTS"
-            sw = [Path(x) for x in pkg.swatch_files if Path(x).is_file()] or concept_swatches or None
-            json_p, _ = save_concept_package(pkg, concepts_dir)
-            render_concept_board(pkg, concepts_dir / f"{json_p.stem}.png", swatch_paths=sw)
-            ctx.current_project.stage = "3DNT"
-            base_opt = next((o for o in pkg.options if o.code == pkg.selected_base), None)
-            summary_txt = f"{pkg.project_name} — {pkg.version} • Base {pkg.selected_base}"
-            if base_opt is not None:
-                summary_txt += f": {base_opt.title}"
-            ctx.approved_banner_var.set(f"Concept đã chốt: {summary_txt}")
-            save_project(ctx.current_project, ctx.projects_dir)
-            refresh_concept_history()
-            ctx.append_log(f"ĐÃ CHỐT BASE {pkg.selected_base} (Concept {pkg.version}) — chuyển dữ liệu sang 3. 3DNT!")
+        if pkg is None:
+            messagebox.showwarning(
+                "Chưa có Concept",
+                "Hãy bấm 'AI Lập 2 PA' để tạo Concept trước khi chốt Base sang 3. 3DNT.",
+            )
+            return
+        concepts_dir = ctx.config.resolve_export_dir() / "CONCEPTS"
+        proj_key = pkg.project_name.strip().lower()
+        for existing_pkg in list_concept_packages(concepts_dir):
+            if (
+                existing_pkg.project_name.strip().lower() == proj_key
+                and existing_pkg.status == "APPROVED"
+                and existing_pkg.version != pkg.version
+            ):
+                existing_pkg.status = "DRAFT"
+                save_concept_package(existing_pkg, concepts_dir)
+        pkg.selected_base = base_var.get()
+        pkg.status = "APPROVED"
+        sw = [Path(x) for x in pkg.swatch_files if Path(x).is_file()] or concept_swatches or None
+        json_p, _ = save_concept_package(pkg, concepts_dir)
+        render_concept_board(pkg, concepts_dir / f"{json_p.stem}.png", swatch_paths=sw)
+        ctx.current_project.stage = "3DNT"
+        base_opt = next((o for o in pkg.options if o.code == pkg.selected_base), None)
+        summary_txt = f"{pkg.project_name} — {pkg.version} • Base {pkg.selected_base}"
+        if base_opt is not None:
+            summary_txt += f": {base_opt.title}"
+        ctx.approved_banner_var.set(f"Concept đã chốt: {summary_txt}")
+        save_project(ctx.current_project, ctx.projects_dir)
+        refresh_concept_history()
+        ctx.append_log(f"ĐÃ CHỐT BASE {pkg.selected_base} (Concept {pkg.version}) — chuyển dữ liệu sang 3. 3DNT!")
         ctx.workflow_tabs.set("3. 3DNT")
 
     def on_edit_concept_options() -> None:
@@ -388,7 +414,11 @@ def build_concept_tab(parent: Any, ctx: UiContext) -> None:
                 opt_obj.cons = [ln.strip() for ln in w["cons"].get("1.0", "end").splitlines() if ln.strip()]
 
             if concept_swatches and not target.swatch_files:
-                target.swatch_files = copy_concept_swatches(concept_swatches, concepts_dir)
+                target.swatch_files = copy_concept_swatches(
+                    concept_swatches,
+                    concepts_dir,
+                    project_name=ctx.current_project.project_name,
+                )
             sw = [Path(x) for x in target.swatch_files if Path(x).is_file()] or concept_swatches or None
             json_p, _ = save_concept_package(target, concepts_dir)
             png_p = concepts_dir / f"{json_p.stem}.png"

@@ -171,6 +171,30 @@ class TestConceptEngine(unittest.TestCase):
         self.assertEqual(pkg_t.options[0].title, "Hiện đại Tối giản & Không gian mở")
         self.assertEqual(pkg_t.options[0].functional_layout, "Bố trí không gian liên")
 
+    def test_copy_concept_swatches_isolated_by_project(self) -> None:
+        from app.concept import copy_concept_swatches
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            src_a = t / "a" / "go.jpg"
+            src_b = t / "b" / "go.jpg"
+            src_a.parent.mkdir(parents=True)
+            src_b.parent.mkdir(parents=True)
+            Image.new("RGB", (60, 60), (200, 100, 50)).save(src_a, format="JPEG")
+            Image.new("RGB", (60, 60), (30, 80, 190)).save(src_b, format="JPEG")
+
+            concepts_dir = t / "CONCEPTS"
+            saved_a = copy_concept_swatches([src_a], concepts_dir, project_name="Biệt thự Q2")
+            saved_b = copy_concept_swatches([src_b], concepts_dir, project_name="Showroom Q7")
+
+            self.assertEqual(len(saved_a), 1)
+            self.assertEqual(len(saved_b), 1)
+            path_a, path_b = Path(saved_a[0]), Path(saved_b[0])
+            self.assertNotEqual(path_a.resolve(), path_b.resolve())
+            self.assertEqual(path_a.name, "go.jpg")
+            self.assertEqual(path_b.name, "go.jpg")
+            self.assertNotEqual(path_a.read_bytes(), path_b.read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main()

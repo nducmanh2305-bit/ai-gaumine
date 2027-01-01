@@ -238,11 +238,17 @@ def list_concept_packages(concepts_dir: Path) -> list[ConceptPackage]:
     return items
 
 
-def copy_concept_swatches(swatch_paths: list[Path | str], concepts_dir: Path) -> list[str]:
-    """Copy selected material swatch images into CONCEPTS/swatches/ and return stored paths."""
+def copy_concept_swatches(
+    swatch_paths: list[Path | str],
+    concepts_dir: Path,
+    project_name: str = "",
+) -> list[str]:
+    """Copy selected material swatch images into CONCEPTS/swatches/[<project_slug>/] and return stored paths."""
     import shutil
 
     sw_dir = concepts_dir / "swatches"
+    if project_name.strip():
+        sw_dir = sw_dir / slugify_name(project_name)
     sw_dir.mkdir(parents=True, exist_ok=True)
     saved: list[str] = []
     for raw in swatch_paths[:6]:
