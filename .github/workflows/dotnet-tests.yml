@@ -1,0 +1,27 @@
+name: .NET CadBridge Core Tests
+
+on:
+  push:
+    paths:
+      - 'agents/ai-cad-gaumine/cad_plugin/**'
+      - '.github/workflows/dotnet-tests.yml'
+  pull_request:
+    paths:
+      - 'agents/ai-cad-gaumine/cad_plugin/**'
+      - '.github/workflows/dotnet-tests.yml'
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run CadBridge Core tests
+        run: dotnet test agents/ai-cad-gaumine/cad_plugin/tests/Gaumine.CadBridge.Core.Tests/Gaumine.CadBridge.Core.Tests.csproj --verbosity normal
