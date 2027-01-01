@@ -75,10 +75,37 @@ class TestHvacLayout(unittest.TestCase):
         self.assertEqual(res.drain_pipe_length_m, 2.0)
 
         with tempfile.TemporaryDirectory() as tmp:
+            import json
+
             csv_p, json_p = export_hvac_takeoff([(spec, res)], tmp)
             self.assertTrue(Path(csv_p).exists())
             self.assertTrue(Path(json_p).exists())
-            self.assertIn("AC02-12K", Path(csv_p).read_text(encoding="utf-8-sig"))
+            csv_text = Path(csv_p).read_text(encoding="utf-8-sig")
+            self.assertIn("AC02-12K", csv_text)
+            self.assertIn("DL", csv_text)
+            self.assertIn("2.30", csv_text)
+            payload = json.loads(Path(json_p).read_text(encoding="utf-8"))
+            self.assertEqual(payload["units"][0]["ac_type"], "DL")
+            self.assertEqual(payload["units"][0]["indoor_elevation_m"], 2.3)
+
+            cs_spec = AcUnitSpec(
+                unit_code="ACPK-12K",
+                model_name="DAIKIN_FTKB35YVMV",
+                btu=12000,
+                indoor_elevation_m=2.65,
+                ac_type="cassette",
+            )
+            slug_csv, slug_json = export_hvac_takeoff(
+                [(cs_spec, res)], tmp, project_slug="nha-pho-q7"
+            )
+            self.assertTrue(slug_csv.endswith("hvac_takeoff_nha-pho-q7.csv"))
+            self.assertTrue(slug_json.endswith("hvac_takeoff_nha-pho-q7.json"))
+            slug_payload = json.loads(Path(slug_json).read_text(encoding="utf-8"))
+            self.assertEqual(slug_payload["units"][0]["ac_type"], "CS")
+            self.assertEqual(slug_payload["units"][0]["indoor_elevation_m"], 2.65)
+            slug_csv_text = Path(slug_csv).read_text(encoding="utf-8-sig")
+            self.assertIn("CS", slug_csv_text)
+            self.assertIn("2.65", slug_csv_text)
 
     def test_pipe_styling_and_schedule_table(self) -> None:
         from app.hvac_designer import draw_hvac_table

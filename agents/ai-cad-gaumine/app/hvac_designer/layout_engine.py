@@ -342,8 +342,16 @@ def draw_split_ac_1_to_1(
     )
 
 
+def _ac_type_code(ac_type: str) -> str:
+    return {"indoor": "DL", "cassette": "CS", "ducted": "OG"}.get(
+        (ac_type or "indoor").strip().lower(), "DL"
+    )
+
+
 def export_hvac_takeoff(
-    items: list[tuple[AcUnitSpec, AcDrawResult]], export_dir: object
+    items: list[tuple[AcUnitSpec, AcDrawResult]],
+    export_dir: object,
+    project_slug: str = "",
 ) -> tuple[str, str]:
     """Export a clean HVAC-only CSV & JSON takeoff schedule for estimating."""
     import csv
@@ -353,16 +361,25 @@ def export_hvac_takeoff(
 
     out_dir = Path(str(export_dir))
     out_dir.mkdir(parents=True, exist_ok=True)
-    csv_path = out_dir / "hvac_takeoff.csv"
-    json_path = out_dir / "AI_GAUMINE_HVAC_LATEST.json"
+    safe_slug = "".join(
+        ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in project_slug.strip()
+    ).strip("_")
+    if safe_slug:
+        csv_path = out_dir / f"hvac_takeoff_{safe_slug}.csv"
+        json_path = out_dir / f"hvac_takeoff_{safe_slug}.json"
+    else:
+        csv_path = out_dir / "hvac_takeoff.csv"
+        json_path = out_dir / "AI_GAUMINE_HVAC_LATEST.json"
 
     with csv_path.open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f)
         writer.writerow(
             [
                 "Ma may",
+                "Loai DL (DL/CS/OG)",
                 "Model",
                 "Cong suat (BTU)",
+                "Cao do DL (m)",
                 "Block Dan Lanh",
                 "Block Dan Nong",
                 "Co ong dong",
@@ -376,8 +393,10 @@ def export_hvac_takeoff(
             writer.writerow(
                 [
                     spec.unit_code,
+                    _ac_type_code(spec.ac_type),
                     spec.model_name,
                     spec.btu,
+                    f"{float(spec.indoor_elevation_m):.2f}",
                     res.indoor_block,
                     res.outdoor_block,
                     preset.copper_pipe,
@@ -393,8 +412,10 @@ def export_hvac_takeoff(
         "units": [
             {
                 "unit_code": spec.unit_code,
+                "ac_type": _ac_type_code(spec.ac_type),
                 "model_name": spec.model_name,
                 "btu": spec.btu,
+                "indoor_elevation_m": float(spec.indoor_elevation_m),
                 "indoor_block": res.indoor_block,
                 "outdoor_block": res.outdoor_block,
                 "copper_pipe": find_model_spec(spec.model_name, spec.btu).copper_pipe,

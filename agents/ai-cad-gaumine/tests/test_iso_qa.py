@@ -39,6 +39,29 @@ class TestIsoQaAndElevation(unittest.TestCase):
             self.assertEqual(res.data["missing"], ["KT-NOI-THAT"])
             self.assertEqual(len(res.data["wrong_color"]), 1)
 
+    def test_iso_qa_guidance_message_and_large_diff_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_dir = Path(tmp) / "empty"
+            empty_dir.mkdir()
+            cad = MockCadAdapter()
+            cad.connect()
+
+            no_iso = check_drawing_against_iso(cad, empty_dir)
+            self.assertFalse(no_iso.ok)
+            self.assertNotIn("2. Concept", no_iso.message)
+            self.assertNotIn("Nạp ISO công ty", no_iso.message)
+            self.assertIn("Cài đặt", no_iso.message)
+            self.assertIn("ISO", no_iso.message)
+
+            many_dir = Path(tmp) / "many"
+            many_dir.mkdir()
+            lines = ["# QUY CHUẨN ISO"] + [f"- LY-{i:02d} (màu 7)" for i in range(1, 29)]
+            (many_dir / "Many_iso.md").write_text("\n".join(lines), encoding="utf-8")
+            many_res = check_drawing_against_iso(cad, many_dir)
+            self.assertFalse(many_res.ok)
+            self.assertIn("Thiếu (28):", many_res.message)
+            self.assertIn("(+3 layer nữa)", many_res.message)
+
     def test_hvac_custom_indoor_elevation_tag(self) -> None:
         cad = MockCadAdapter()
         cad.connect()

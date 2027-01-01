@@ -323,11 +323,21 @@ def build_detail_tab(parent: Any, ctx: UiContext) -> None:
 
             if offset == 0:
                 return code
+            m_suffix = re.match(r"^(.*)_(\d+)$", code)
+            if m_suffix:
+                base, num_str = m_suffix.groups()
+                new_num = int(num_str) + offset
+                return f"{base}_{new_num:0{len(num_str)}d}"
             m = re.match(r"^([A-Za-z]+)(\d+)(.*)$", code)
             if m:
                 prefix, num_str, rest = m.groups()
                 new_num = int(num_str) + offset
                 return f"{prefix}{new_num:0{len(num_str)}d}{rest}"
+            m_end = re.match(r"^(.*?)(\d+)$", code)
+            if m_end:
+                base, num_str = m_end.groups()
+                new_num = int(num_str) + offset
+                return f"{base}{new_num:0{len(num_str)}d}"
             return f"{code}_{offset + 1}"
 
         btu_var = tk.StringVar(value="12000")
@@ -736,7 +746,9 @@ def build_detail_tab(parent: Any, ctx: UiContext) -> None:
                         tbl_res = draw_hvac_table(ctx.cad, p_tbl, drawn_items)
                         ctx.append_log(tbl_res.message)
                     csv_p, json_p = export_hvac_takeoff(
-                        drawn_items, ctx.config.resolve_export_dir()
+                        drawn_items,
+                        ctx.config.resolve_export_dir(),
+                        project_slug=ctx.current_project.slug,
                     )
                     ctx.append_log(
                         f"Đã xuất bảng thống kê riêng Điều Hòa ({len(drawn_items)} cụm):\n- {csv_p}\n- {json_p}"
@@ -771,7 +783,7 @@ def build_detail_tab(parent: Any, ctx: UiContext) -> None:
 
             def refresh_list() -> None:
                 list_box.delete("1.0", "end")
-                items = list_references()
+                items = list_references(store_dir=ctx.current_3dnt_dir())
                 if not items:
                     list_box.insert("end", "(Chưa có file tham chiếu nào.)\n")
                     return
@@ -794,13 +806,17 @@ def build_detail_tab(parent: Any, ctx: UiContext) -> None:
                 )
                 if not paths:
                     return
-                added = add_reference_files(list(paths), note=note_entry.get())
+                added = add_reference_files(
+                    list(paths),
+                    note=note_entry.get(),
+                    store_dir=ctx.current_3dnt_dir(),
+                )
                 note_entry.delete(0, "end")
                 refresh_list()
                 ctx.append_log(f"Đã nạp {len(added)} file vào Kho 3DNT / SU làm căn cứ thiết kế.")
 
             def clear_all() -> None:
-                clear_references()
+                clear_references(store_dir=ctx.current_3dnt_dir())
                 refresh_list()
                 ctx.append_log("Đã xóa danh sách file tham chiếu trong Kho 3DNT / SU.")
 

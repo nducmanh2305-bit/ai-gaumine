@@ -67,9 +67,13 @@ def check_drawing_against_iso(cad: CadAdapter, iso_dir: Path) -> ActionResult:
         f"- Đạt chuẩn: {matched}/{len(expected)} layer",
     ]
     if missing:
-        lines.append(f"- Thiếu ({len(missing)}): " + ", ".join(missing[:12]) + (" ..." if len(missing) > 12 else ""))
+        more_missing = len(missing) - 25
+        suffix = f" ... (+{more_missing} layer nữa)" if more_missing > 0 else ""
+        lines.append(f"- Thiếu ({len(missing)}): " + ", ".join(missing[:25]) + suffix)
     if wrong_color:
-        lines.append(f"- Sai màu ({len(wrong_color)}): " + "; ".join(wrong_color[:8]) + (" ..." if len(wrong_color) > 8 else ""))
+        more_wrong = len(wrong_color) - 25
+        suffix = f" ... (+{more_wrong} layer nữa)" if more_wrong > 0 else ""
+        lines.append(f"- Sai màu ({len(wrong_color)}): " + "; ".join(wrong_color[:25]) + suffix)
     if qa.dim_override_count > 0:
         samples = "; ".join(qa.dim_override_samples[:5])
         lines.append(f"- Dim sửa chữ ({qa.dim_override_count}): {samples}" + (" ..." if qa.dim_override_count > 5 else ""))
