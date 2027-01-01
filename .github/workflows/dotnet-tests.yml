@@ -1,0 +1,35 @@
+name: .NET Core Tests
+
+on:
+  push:
+    branches: [develop, agent/ai-cad-gaumine]
+    paths:
+      - "agents/ai-cad-gaumine/cad_plugin/**"
+      - ".github/workflows/dotnet-tests.yml"
+  pull_request:
+    branches: [develop, agent/ai-cad-gaumine]
+    paths:
+      - "agents/ai-cad-gaumine/cad_plugin/**"
+      - ".github/workflows/dotnet-tests.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agents/ai-cad-gaumine/cad_plugin
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore dependencies
+        run: dotnet restore tests/Gaumine.CadBridge.Core.Tests/Gaumine.CadBridge.Core.Tests.csproj
+
+      - name: Run Gaumine.CadBridge.Core unit tests
+        run: dotnet test tests/Gaumine.CadBridge.Core.Tests/Gaumine.CadBridge.Core.Tests.csproj --no-restore --configuration Release --verbosity normal
