@@ -9,6 +9,7 @@ from .base import (
     LengthSummary,
     Point2D,
 )
+from .ipc_doctor import run_ipc_doctor
 from .mock_adapter import MockCadAdapter
 
 __all__ = [
@@ -20,4 +21,5 @@ __all__ = [
     "LengthSummary",
     "MockCadAdapter",
     "Point2D",
+    "run_ipc_doctor",
 ]

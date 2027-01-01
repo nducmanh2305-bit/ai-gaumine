@@ -9,6 +9,7 @@ from tkinter import messagebox
 from typing import Any
 
 from app.agent_core import PlannedAction
+from app.cad_bridge import run_ipc_doctor
 from app.config import (
     DEFAULT_GEMINI_BASE_URL,
     DEFAULT_GEMINI_MODEL,
@@ -74,6 +75,14 @@ def build_detail_tab(parent: Any, ctx: UiContext) -> None:
         ctx.append_log(res.message)
         refresh_state()
 
+    def on_ipc_doctor() -> None:
+        res = run_ipc_doctor(ctx.cad, ctx.config)
+        ctx.append_log(res.message)
+        if res.ok:
+            messagebox.showinfo("IPC Doctor", res.message)
+        else:
+            messagebox.showwarning("IPC Doctor", res.message)
+
     conn_frame = ctx.ctk.CTkFrame(parent, fg_color="transparent")
     conn_frame.pack(fill="x", padx=6, pady=4)
 
@@ -93,6 +102,15 @@ def build_detail_tab(parent: Any, ctx: UiContext) -> None:
         state="disabled",
     )
     disconnect_btn.pack(side="right")
+
+    ipc_doctor_btn = ctx.ctk.CTkButton(
+        conn_frame,
+        text="IPC Doctor",
+        command=on_ipc_doctor,
+        width=92,
+        height=34,
+    )
+    ipc_doctor_btn.pack(side="right", padx=(0, 6))
 
     doc_frame = ctx.ctk.CTkFrame(parent, fg_color="transparent")
     doc_frame.pack(fill="x", padx=6, pady=(0, 4))
