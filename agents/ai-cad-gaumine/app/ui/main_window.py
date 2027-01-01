@@ -11,6 +11,7 @@ from tkinter import messagebox
 
 from app.agent_core import AgentExecutor, PlannedAction
 from app.cad_bridge.base import CadAdapter
+from app.cad_bridge.ipc_doctor import run_ipc_doctor
 from app.config import AppConfig
 from app.project import ProjectData, resolve_projects_dir
 from app.screen_context.reference_store import (
@@ -217,8 +218,20 @@ def launch_app(cad: CadAdapter, config: AppConfig) -> None:
 
             threading.Thread(target=worker, daemon=True).start()
 
-        inst_btn = ctk.CTkButton(plug_card, text="Cài Plugin", command=_install_plugin, width=120, height=28, fg_color="#0f766e")
-        inst_btn.pack(anchor="w", padx=12, pady=(0, 10))
+        def _run_doctor() -> None:
+            report = run_ipc_doctor(cad)
+            text = report.format_report()
+            append_log(text)
+            if report.ok:
+                messagebox.showinfo("IPC Doctor", text, parent=win)
+            else:
+                messagebox.showwarning("IPC Doctor — Cần xử lý", text, parent=win)
+
+        plug_btns = ctk.CTkFrame(plug_card, fg_color="transparent")
+        plug_btns.pack(fill="x", padx=12, pady=(0, 10))
+        inst_btn = ctk.CTkButton(plug_btns, text="Cài Plugin", command=_install_plugin, width=120, height=28, fg_color="#0f766e")
+        inst_btn.pack(side="left", padx=(0, 8))
+        ctk.CTkButton(plug_btns, text="Kiểm tra (Doctor)", command=_run_doctor, width=140, height=28, fg_color="#334155").pack(side="left")
 
         # --- Section 3: Environment paths ---
         info_txt = (
